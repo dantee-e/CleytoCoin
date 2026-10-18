@@ -1,4 +1,5 @@
 mod check_exists;
+#[allow(dead_code)]
 mod get_data;
 mod new_node;
 
@@ -9,9 +10,11 @@ use async_std::{
     io::{ReadExt, WriteExt},
     net::TcpStream,
 };
+pub(crate) use check_exists::send_message;
 pub use check_exists::{
     notify_new_block, notify_new_node, notify_new_transaction,
 };
+#[allow(unused_imports)]
 pub use get_data::{get_data_block, get_data_transaction};
 
 use crate::{
@@ -34,22 +37,31 @@ pub async fn send_message_to_connected_node(
     message: &Message,
 ) -> CleytoResult<String> {
     let body = serde_json::to_string(message)?;
+    post(connected_node.address, "/messages", &body).await
+}
 
+/// POSTs a JSON `body` to `path` of the HTTP server at `address` and returns the body of the
+/// response. Errors if the server can't be reached, takes too long to answer, or answers with
+/// a status other than 200.
+pub async fn post(
+    address: std::net::SocketAddr,
+    path: &str,
+    body: &str,
+) -> CleytoResult<String> {
     timeout(SEND_MESSAGE_TIMEOUT, async {
-        let mut stream = TcpStream::connect(connected_node.address)
+        let mut stream = TcpStream::connect(address)
             .await
             .map_err(send_error)?;
 
         // The node only understands HTTP, and expects the content-length
         // header in lowercase
         let request = format!(
-            "POST /messages HTTP/1.1\r\n\
-             host: {}\r\n\
+            "POST {path} HTTP/1.1\r\n\
+             host: {address}\r\n\
              content-type: application/json\r\n\
              accept: application/json\r\n\
              content-length: {}\r\n\r\n\
              {}",
-            connected_node.address,
             body.len(),
             body
         );

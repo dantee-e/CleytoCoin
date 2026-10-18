@@ -19,11 +19,10 @@ pub fn process_new_node(
 
     let connected_nodes = {
         let mut state = state.lock().unwrap();
-        if state.connected_nodes.contains(&new_node_message) {
+        let connected_nodes = state.connected_nodes.clone();
+        if !state.add_connected_node(new_node_message.clone()) {
             return Ok(HTTPResponse::OK(None));
         }
-        let connected_nodes = state.connected_nodes.clone();
-        state.connected_nodes.insert(new_node_message.clone());
         connected_nodes
     };
 

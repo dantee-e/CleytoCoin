@@ -7,7 +7,7 @@ use crate::{
     },
     configs::{ConfigPaths, SERVERS_NAMES_LIST},
     error_handling::{CleytoResult, CleytonError, TransactionError},
-    node::ui::App,
+    node::{ui::App, Message, RunOptions},
 };
 use openssl::pkey::{PKey, Private, Public};
 use reqwest::{Client, StatusCode};
@@ -20,6 +20,7 @@ use std::{
 use std::{sync::Arc, thread};
 
 pub mod chain;
+pub mod discovery;
 mod configs;
 pub mod error_handling;
 pub mod node;
@@ -29,7 +30,31 @@ pub use configs::{
     remove_name_from_running_servers,
 };
 
-async fn send_transaction(
+/// Node the wallet commands talk to when no other is given
+pub const DEFAULT_NODE_URL: &str = "http://localhost:9473";
+
+/// Asks the node for the unspent outputs owned by `owner`
+pub async fn fetch_utxos(
+    node_url: &str,
+    owner: &chain::utxo::PublicKey,
+) -> CleytoResult<Vec<UTXO>> {
+    let body = serde_json::to_string(&Message::GetUtxos(owner.clone()))?;
+    let response = Client::new()
+        .post(format!("{node_url}/messages"))
+        .header("Content-Type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| TransactionError::ConnectionError(e.to_string()))?;
+    let text = response
+        .text()
+        .await
+        .map_err(|e| TransactionError::ConnectionError(e.to_string()))?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+pub async fn send_transaction_to(
+    node_url: &str,
     transaction: transaction::Transaction,
 ) -> CleytoResult<()> {
     let client = Client::new();
@@ -38,16 +63,16 @@ async fn send_transaction(
 
     // Send the POST request
     let response = client
-        .post("http://localhost:9473/submit-transaction")
+        .post(format!("{node_url}/submit-transaction"))
         .header("Content-Type", "application/json")
         .body(transaction_json)
         .send()
         .await
-        .unwrap();
+        .map_err(|e| TransactionError::ConnectionError(e.to_string()))?;
 
     // Check the response status
     let status = response.status();
-    let response_body = response.text().await.unwrap();
+    let response_body = response.text().await.unwrap_or_default();
     match status {
         StatusCode::OK => Ok(()),
 
@@ -111,7 +136,9 @@ pub fn generate(
         .expect("Could not write new wallet's public key to file");
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn send(
+    node_url: &str,
     recipient_key: Option<String>,
     recipient_key_file: Option<PathBuf>,
     sender_key: Option<String>,
@@ -143,9 +170,14 @@ pub async fn send(
     let sender_wallet = WalletPK::from(sender_pkey);
     let recipient_wallet = Wallet::from(recipient_pkey);
 
+    // the wallet only knows its coins by asking the node
+    let mut sender_public = sender_wallet.public_wallet();
+    sender_public.add_utxos(
+        fetch_utxos(node_url, &sender_public.to_public_key()).await?,
+    );
+
     // select the coins to spend
-    let coins: Vec<UTXO> =
-        match sender_wallet.public_wallet().get_utxos(amount) {
+    let coins: Vec<UTXO> = match sender_public.get_utxos(amount) {
             Ok(vec) => vec,
             Err(_) => return Err(TransactionError::InsufficientFunds)?,
         };
@@ -170,27 +202,34 @@ pub async fn send(
         .sign_all_owned_inputs_in_transaction(&mut transaction, &coins)
         .expect("Failed on signing of transaction");
 
-    send_transaction(transaction).await
+    send_transaction_to(node_url, transaction).await
 }
 
 pub fn run_server_with_gui(server_name: String) -> color_eyre::Result<()> {
+    run_server_with_gui_and_options(server_name, RunOptions::default())
+}
+
+pub fn run_server_with_gui_and_options(
+    server_name: String,
+    options: RunOptions,
+) -> color_eyre::Result<()> {
     // Channel to kill thread
     // let rx = Arc::new(Mutex::new(rx));
 
     let (mut node, logger) = node::Node::new(Chain::new(vec![]), server_name);
 
     let node_name = node.name.to_string();
+    let options_clone = options.clone();
     // Run server thread
     let server = thread::spawn(move || {
         // let rx = Arc::clone(&rx);
 
-        node.run(true, 0);
+        node.run_with(options_clone);
     });
 
     color_eyre::install()?;
     let terminal = ratatui::init();
-    let result =
-        App::new(Arc::clone(&logger), node::Node::DEFAULT_PORT).run(terminal);
+    let result = App::new(Arc::clone(&logger), options.port).run(terminal);
     ratatui::restore();
 
     // Quits server
@@ -209,39 +248,60 @@ pub fn run_server_thread(server_name: String) -> String {
 
 /// Same as run_server_thread, but the node starts with the given chain
 pub fn run_server_thread_with_chain(server_name: String, chain: Chain) -> String {
+    run_server_thread_with_options(server_name, chain, RunOptions::default()).0
+}
+
+/// Same as run_server_thread, with the given chain and options. Also returns the node's state,
+/// so tests can look inside it.
+pub fn run_server_thread_with_options(
+    server_name: String,
+    chain: Chain,
+    options: RunOptions,
+) -> (String, Arc<std::sync::Mutex<node::NodeState>>) {
     let (mut node, _) = node::Node::new(chain, server_name.to_string());
+    let state = Arc::clone(&node.state);
+    let port = options.port;
     let socket_location = node.socket_location.clone();
 
     // Registers the name so the next new_server_name() doesn't return it again
     add_name_to_running_servers(server_name.clone());
 
     thread::spawn(move || {
-        node.run(true, 0);
+        node.run_with(options);
     });
 
     // Waits for the node to be listening, otherwise a kill_node right after this would find no
     // socket and leave the node running
     let deadline =
         std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !socket_location.exists() && std::time::Instant::now() < deadline {
+    while (!socket_location.exists()
+        || std::net::TcpStream::connect(("127.0.0.1", port)).is_err())
+        && std::time::Instant::now() < deadline
+    {
         thread::sleep(std::time::Duration::from_millis(10));
     }
 
-    server_name
+    (server_name, state)
 }
 
 pub fn run_server(server_name: String) {
-    let (mut node, _) = node::Node::new(Chain::new(vec![]), server_name);
-    node.run(true, 0);
+    run_server_with_options(server_name, RunOptions::default())
 }
 
-pub fn run_server_new_process(server_name: String) {
+pub fn run_server_with_options(server_name: String, options: RunOptions) {
+    let (mut node, _) = node::Node::new(Chain::new(vec![]), server_name);
+    node.run_with(options);
+}
+
+/// `extra_args` are passed along to the `start` command of the new process
+pub fn run_server_new_process(server_name: String, extra_args: Vec<String>) {
     #[allow(clippy::zombie_processes)]
     let child = Command::new(std::env::current_exe().unwrap())
         .arg("start")
         .arg("--blocking")
         .arg("--name")
         .arg(&server_name)
+        .args(extra_args)
         .stdout(Stdio::null())
         .stdin(Stdio::null())
         .spawn()

@@ -1,4 +1,4 @@
-use cleyto_coin::{generate, send};
+use cleyto_coin::{generate, send, DEFAULT_NODE_URL};
 use std::path::PathBuf;
 use structopt::StructOpt;
 
@@ -60,6 +60,10 @@ enum Args {
         /// Transaction amount
         #[structopt(long, short)]
         amount: u64,
+
+        /// Node the transaction is sent to
+        #[structopt(long, default_value = DEFAULT_NODE_URL)]
+        node: String,
     },
 }
 
@@ -79,8 +83,10 @@ async fn main() {
             sender_key_file,
             password,
             amount,
+            node,
         } => {
             match send(
+                &node,
                 recipient_key,
                 recipient_key_file,
                 sender_key,

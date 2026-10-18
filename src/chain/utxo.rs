@@ -1,7 +1,9 @@
 use super::transaction::Transaction;
 use super::wallet::Wallet;
 use crate::error_handling::CleytoResult;
+use openssl::encrypt::Encrypter;
 use openssl::hash::MessageDigest;
+use openssl::rsa::Padding;
 use openssl::pkey::PKey;
 use openssl::sha::sha256;
 use openssl::sign::Verifier;
@@ -33,6 +35,28 @@ impl PublicKey {
         verifier.update(message)?;
         // A malformed signature is just an invalid one, not an internal error
         Ok(verifier.verify(signature).unwrap_or(false))
+    }
+}
+
+impl PublicKey {
+    /// Encrypts small payloads (up to ~190 bytes for the 2048 bits keys used) for the owner of
+    /// the key, decrypted with `WalletPK::decrypt`
+    pub fn encrypt(&self, data: &[u8]) -> CleytoResult<Vec<u8>> {
+        let pkey = PKey::public_key_from_der(&self.0)?;
+        let mut encrypter = Encrypter::new(&pkey)?;
+        encrypter.set_rsa_padding(Padding::PKCS1_OAEP)?;
+        let mut out = vec![0; encrypter.encrypt_len(data)?];
+        let len = encrypter.encrypt(data, &mut out)?;
+        out.truncate(len);
+        Ok(out)
+    }
+
+    pub fn from_pem(pem: &[u8]) -> CleytoResult<Self> {
+        Ok(Self(PKey::public_key_from_pem(pem)?.public_key_to_der()?))
+    }
+
+    pub fn to_pem(&self) -> CleytoResult<Vec<u8>> {
+        Ok(PKey::public_key_from_der(&self.0)?.public_key_to_pem()?)
     }
 }
 

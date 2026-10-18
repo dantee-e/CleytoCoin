@@ -1,6 +1,27 @@
 use sha2::{Digest, Sha256};
 
+/// Number of leading hex zeros a block hash needs. Chains can be created with another value,
+/// see `Chain::with_difficulty`, which the tests use to mine fast.
 pub const PROOF_OF_WORK_DIFFICULTY: u8 = 4;
+
+/// Coins created by the coinbase of every mined block, on top of the fees
+pub const BLOCK_REWARD: u64 = 5_000;
+
+/// Number of blocks a node must have mined on the current chain to hold a part of the CAR
+pub const MIN_BLOCKS_TO_BE_ELIGIBLE: usize = 1;
+
+/// The CAR is only distributed once there are at least this many eligible nodes (the N of the
+/// proposal). Waiting for them makes a Sybil attack expensive.
+pub const MIN_NODES_FOR_CAR: usize = 3;
+
+/// Blocks the network waits after a deposit before authorizing it (the B of the proposal), to
+/// avoid authorizing a deposit that gets dropped by a fork
+pub const DEPOSIT_CONFIRMATIONS: u64 = 2;
+
+/// Threshold t of the (t, n)-threshold scheme: more than two thirds of the participants
+pub fn car_threshold(n: usize) -> u16 {
+    ((2 * n) / 3 + 1).min(n) as u16
+}
 
 pub struct HashedData {
     hash: [u8; 32],

@@ -1,5 +1,6 @@
 use std::io;
 
+use super::block_error::BlockError;
 use super::transaction_error::{TransactionDeserializeError, TransactionError};
 
 #[derive(Debug)]
@@ -15,6 +16,28 @@ pub enum CleytonError {
     LastBlockLessThanZero,
     SendMessageError(String),
     OpenSslErrorStack(openssl::error::ErrorStack),
+    BlockError(BlockError),
+    DtssError(String),
+    OfflineError(String),
+}
+
+impl std::fmt::Display for CleytonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CleytonError::TransactionError(e) => write!(f, "{e}"),
+            CleytonError::BlockError(e) => write!(f, "{e}"),
+            CleytonError::DtssError(e) => write!(f, "DTSS error: {e}"),
+            CleytonError::OfflineError(e) => write!(f, "Offline wallet error: {e}"),
+            CleytonError::SendMessageError(e) => write!(f, "Error sending message: {e}"),
+            e => write!(f, "{e:?}"),
+        }
+    }
+}
+
+impl From<BlockError> for CleytonError {
+    fn from(value: BlockError) -> Self {
+        CleytonError::BlockError(value)
+    }
 }
 
 impl From<TransactionError> for CleytonError {

@@ -58,9 +58,27 @@ pub fn status(_: &GETData, state: Arc<Mutex<NodeState>>) -> HTTPResult {
     return_json(json!({
         "status": state.status,
         "blockHeight": state.chain.get_last_index(),
-        "peers": 100000000,
+        "lastHash": state.chain.get_last_hash(),
+        "peers": state.connected_nodes.len(),
+        "eligibleNodes": state.eligible_nodes().len(),
+        "transactionsInPool": state.transactions_pool.len(),
         "timestamp": Utc::now()
     }))
+}
+
+/// Users submit their transactions, serialized to JSON, here
+pub fn submit_transaction(
+    data: &POSTData,
+    state: Arc<Mutex<NodeState>>,
+) -> HTTPResult {
+    let body = data
+        .body
+        .clone()
+        .ok_or(HTTPResponseError::InvalidBody(None))?;
+    let transaction: Transaction = serde_json::from_str(&body).map_err(|e| {
+        HTTPResponseError::InvalidBody(Some(format!("Invalid transaction: {e}")))
+    })?;
+    process_new_transaction(transaction, None, state)
 }
 
 pub fn messages(data: &POSTData, state: Arc<Mutex<NodeState>>) -> HTTPResult {
@@ -74,21 +92,23 @@ pub fn messages(data: &POSTData, state: Arc<Mutex<NodeState>>) -> HTTPResult {
             check_block_by_block_header(block_header, chain)
         }
         Message::Block(block) => {
-            // A single lock: locking twice in the same scope deadlocks
-            let mut guard = state.lock().unwrap();
-            let state = &mut *guard;
             // TODO eventually add the source
-            process_new_block(
-                block,
-                &mut state.chain,
-                &state.connected_nodes,
-                None,
-            )
+            process_new_block(block, None, state)
+        }
+        Message::GetChain => {
+            let blocks = state.lock().unwrap().chain.blocks.clone();
+            return_json(serde_json::to_value(blocks).unwrap())
+        }
+        Message::Ping => Ok(HTTPResponse::OK(None)),
+        Message::GetUtxos(owner) => {
+            let utxos = state.lock().unwrap().chain.utxos_owned_by(&owner);
+            return_json(serde_json::to_value(utxos).unwrap())
         }
         Message::NewNode(new_node_message) => {
             process_new_node(new_node_message, state)
         }
-        Message::KeyRefresh => todo!(),
+        // The CAR is redistributed by the DTSS messages, this one is kept for compatibility
+        Message::KeyRefresh => Ok(HTTPResponse::OK(None)),
         Message::CheckTransaction(transaction_header) => {
             let transaction_pool = &state.lock().unwrap().transactions_pool;
             check_transaction_by_transaction_header(
@@ -158,6 +178,11 @@ pub fn resolve_endpoint(
                 None,
             );
             add_endpoints("/messages", None, Some(messages));
+            add_endpoints(
+                "/submit-transaction",
+                None,
+                Some(submit_transaction),
+            );
         }
         endpoints
     }

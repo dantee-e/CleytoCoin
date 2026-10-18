@@ -1,6 +1,11 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
 use cleyto_coin::{
     add_name_to_running_servers, kill_all_nodes, kill_node, new_server_name,
-    run_server, run_server_new_process, run_server_with_gui,
+    node::RunOptions,
+    run_server_new_process, run_server_with_gui_and_options,
+    run_server_with_options,
 };
 use structopt::StructOpt;
 
@@ -27,6 +32,22 @@ enum Args {
 
         #[structopt(long)]
         name: Option<String>,
+
+        /// Port the node listens on
+        #[structopt(long, default_value = "9473")]
+        port: u16,
+
+        /// Mine blocks
+        #[structopt(long)]
+        mine: bool,
+
+        /// Minimum time between two blocks mined by this node, in milliseconds
+        #[structopt(long, default_value = "1000")]
+        min_block_interval_ms: u64,
+
+        /// Address of the discovery server, e.g. 127.0.0.1:9400
+        #[structopt(long)]
+        discovery: Option<SocketAddr>,
     },
 }
 
@@ -47,6 +68,10 @@ fn main() {
             gui,
             blocking,
             name,
+            port,
+            mine,
+            min_block_interval_ms,
+            discovery,
         } => {
             let server_name = if let Some(name) = name {
                 name
@@ -56,12 +81,34 @@ fn main() {
             println!("Starting server: {}", server_name);
             add_name_to_running_servers(server_name.clone());
 
+            let options = RunOptions {
+                port,
+                mine,
+                min_block_interval: Duration::from_millis(min_block_interval_ms),
+                discovery,
+            };
+
             if gui {
-                run_server_with_gui(server_name.clone()).unwrap();
+                run_server_with_gui_and_options(server_name.clone(), options)
+                    .unwrap();
             } else if blocking {
-                run_server(server_name.clone());
+                run_server_with_options(server_name.clone(), options);
             } else {
-                run_server_new_process(server_name.clone());
+                // The new process gets the same options
+                let mut extra_args = vec![
+                    "--port".to_string(),
+                    port.to_string(),
+                    "--min-block-interval-ms".to_string(),
+                    min_block_interval_ms.to_string(),
+                ];
+                if mine {
+                    extra_args.push("--mine".to_string());
+                }
+                if let Some(discovery) = discovery {
+                    extra_args.push("--discovery".to_string());
+                    extra_args.push(discovery.to_string());
+                }
+                run_server_new_process(server_name.clone(), extra_args);
             }
         }
     }

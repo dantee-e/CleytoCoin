@@ -13,26 +13,178 @@ use crate::chain::{
     block::BlockHeader,
     ordered_vector::OrderedVec,
     transaction::Transaction,
-    utxo::{PublicKey, TransactionOutput, UtxoSet, UTXO},
+    utils::{BLOCK_REWARD, PROOF_OF_WORK_DIFFICULTY},
+    utxo::{OutPoint, PublicKey, TransactionOutput, UtxoSet, UTXO},
     wallet::Wallet,
 };
-use crate::error_handling::CleytoResult;
+use crate::error_handling::{BlockError, CleytoResult, TransactionError};
+use std::collections::{HashMap, HashSet};
+
+fn default_difficulty() -> u8 {
+    PROOF_OF_WORK_DIFFICULTY
+}
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Chain {
     pub blocks: Vec<block::Block>,
     /// Every unspent output, updated as blocks are added
     pub utxos: UtxoSet,
+    /// Leading hex zeros every mined block hash needs
+    #[serde(default = "default_difficulty")]
+    pub difficulty: u8,
 }
 
 impl Chain {
     pub fn new(genesis_outputs: Vec<TransactionOutput>) -> Self {
+        Self::with_difficulty(genesis_outputs, PROOF_OF_WORK_DIFFICULTY)
+    }
+
+    pub fn with_difficulty(
+        genesis_outputs: Vec<TransactionOutput>,
+        difficulty: u8,
+    ) -> Self {
         let mut chain = Self {
             blocks: Vec::new(),
             utxos: UtxoSet::default(),
+            difficulty,
         };
         chain.create_genesis_block(genesis_outputs);
         chain
+    }
+
+    /// Rebuilds a chain from its blocks, validating every block after the genesis. Used to check
+    /// a chain received from another node before adopting it.
+    pub fn from_blocks(
+        blocks: Vec<Block>,
+        difficulty: u8,
+    ) -> CleytoResult<Self> {
+        let mut blocks = blocks.into_iter();
+        let genesis = blocks.next().ok_or(BlockError::WrongGenesis)?;
+        if !genesis.is_genesis() {
+            Err(BlockError::WrongGenesis)?
+        }
+
+        let mut chain = Self {
+            blocks: Vec::new(),
+            utxos: UtxoSet::default(),
+            difficulty,
+        };
+        chain.add_block(genesis);
+        for block in blocks {
+            chain.try_add_block(block)?;
+        }
+        Ok(chain)
+    }
+
+    pub fn genesis(&self) -> &Block {
+        self.blocks
+            .first()
+            .expect("Chain was created without genesis_block")
+    }
+
+    pub fn contains_block(&self, hash: &str) -> bool {
+        self.blocks.iter().any(|block| block.hash() == hash)
+    }
+
+    /// Validates the block and adds it on top of the chain
+    pub fn try_add_block(&mut self, block: Block) -> CleytoResult<()> {
+        self.validate_block(&block)?;
+        self.add_block(block);
+        Ok(())
+    }
+
+    /// Checks the block can go on top of the chain: links to the last block, has a valid hash
+    /// meeting the difficulty, a correct merkle root, a coinbase not bigger than the reward
+    /// plus the fees and only transactions valid in order (so no double spends inside it)
+    pub fn validate_block(&self, block: &Block) -> CleytoResult<()> {
+        if block.previous_hash() != self.get_last_hash() {
+            Err(BlockError::WrongPreviousHash)?
+        }
+        if block.height() != self.get_last_index() + 1 {
+            Err(BlockError::WrongHeight)?
+        }
+        if block.calculate_hash() != block.hash() {
+            Err(BlockError::WrongHash)?
+        }
+        if !block.meets_difficulty(self.difficulty) {
+            Err(BlockError::InsufficientProofOfWork)?
+        }
+        if Block::calculate_merkle_root(block.transactions()) != block.merkle_root()
+        {
+            Err(BlockError::WrongMerkleRoot)?
+        }
+
+        let (coinbase, transactions) = block
+            .transactions()
+            .split_first()
+            .ok_or(BlockError::MissingCoinbase)?;
+        if !coinbase.is_coinbase()
+            || coinbase.coinbase_height != Some(block.height())
+        {
+            Err(BlockError::MissingCoinbase)?
+        }
+
+        let mut utxos = self.utxos.clone();
+        let mut fees: u64 = 0;
+        for (index, transaction) in transactions.iter().enumerate() {
+            if transaction.is_coinbase() || transaction.inputs.is_empty() {
+                Err(BlockError::MisplacedCoinbase)?
+            }
+            let fee = self
+                .validate_transaction_with(transaction, &utxos)
+                .map_err(|e| match e {
+                    crate::error_handling::CleytonError::TransactionError(e) => {
+                        BlockError::InvalidTransaction(index + 1, e).into()
+                    }
+                    e => e,
+                })?;
+            utxos.apply(transaction);
+            fees = fees.saturating_add(fee);
+        }
+
+        let coinbase_value = TransactionOutput::checked_sum(&coinbase.outputs)
+            .ok_or(BlockError::CoinbaseTooBig)?;
+        if coinbase_value > BLOCK_REWARD.saturating_add(fees) {
+            Err(BlockError::CoinbaseTooBig)?
+        }
+
+        Ok(())
+    }
+
+    /// How many blocks each miner key mined on this chain
+    pub fn blocks_mined_by(&self) -> HashMap<PublicKey, usize> {
+        let mut count = HashMap::new();
+        for block in &self.blocks {
+            if !block.miner_key().is_empty() {
+                *count
+                    .entry(PublicKey(block.miner_key().to_vec()))
+                    .or_insert(0) += 1;
+            }
+        }
+        count
+    }
+
+    /// Transactions of `pool` that are still valid on this chain, together and in order. Used
+    /// after adding blocks, which may have spent the pool's inputs.
+    pub fn filter_valid_pool(&self, pool: &[Transaction]) -> Vec<Transaction> {
+        let mut utxos = self.utxos.clone();
+        let mut spent: HashSet<OutPoint> = HashSet::new();
+        let mut valid = Vec::new();
+        for transaction in pool {
+            if transaction
+                .inputs
+                .iter()
+                .any(|input| spent.contains(&input.prev))
+            {
+                continue;
+            }
+            if self.validate_transaction_with(transaction, &utxos).is_ok() {
+                spent.extend(transaction.inputs.iter().map(|input| input.prev));
+                utxos.apply(transaction);
+                valid.push(transaction.clone());
+            }
+        }
+        valid
     }
 
     /// Adds block without checking anything
@@ -57,7 +209,20 @@ impl Chain {
         &self,
         transaction: &Transaction,
     ) -> CleytoResult<u64> {
-        transaction.verify(&self.utxos)
+        self.validate_transaction_with(transaction, &self.utxos)
+    }
+
+    /// Same as `validate_transaction`, against another UTXO set (e.g. the chain's set with the
+    /// earlier transactions of a block applied)
+    pub fn validate_transaction_with(
+        &self,
+        transaction: &Transaction,
+        utxos: &UtxoSet,
+    ) -> CleytoResult<u64> {
+        if transaction.is_coinbase() {
+            Err(TransactionError::NoInputs)?
+        }
+        transaction.verify(utxos)
     }
 
     pub fn utxos_owned_by(&self, owner: &PublicKey) -> Vec<UTXO> {
@@ -95,7 +260,7 @@ impl Chain {
 pub mod testing {
     use super::Chain;
     use crate::chain::block::Block;
-    use crate::chain::utxo::{TransactionInput, TransactionOutput};
+    use crate::chain::utxo::{PublicKey, TransactionInput, TransactionOutput};
     use crate::chain::{
         transaction::Transaction,
         wallet::{Wallet, WalletPK},
@@ -120,6 +285,19 @@ pub mod testing {
 
         chain.validate_transaction(&transaction).unwrap();
         transaction
+    }
+
+    /// Difficulty used by tests, so that mining takes a few milliseconds
+    pub const TEST_DIFFICULTY: u8 = 1;
+
+    /// Mines the next valid block of `chain` with the valid transactions of `pool`, paying the
+    /// reward to `miner`. Doesn't add it to the chain.
+    pub fn mine_next(
+        chain: &Chain,
+        pool: &[Transaction],
+        miner: &PublicKey,
+    ) -> Block {
+        Block::candidate(chain, pool, miner).mine_block(chain.difficulty)
     }
 
     pub fn test_chain() -> Chain {

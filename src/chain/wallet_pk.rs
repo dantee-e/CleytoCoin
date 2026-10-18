@@ -7,6 +7,8 @@ use crate::error_handling::CleytoResult;
 use openssl::error::ErrorStack;
 use openssl::hash::MessageDigest;
 use openssl::pkey::{PKey, Private};
+use openssl::encrypt::Decrypter;
+use openssl::rsa::Padding;
 use openssl::sign::Signer;
 use openssl::symm::Cipher;
 use std::collections::HashSet;
@@ -51,6 +53,22 @@ impl WalletPK {
         }
 
         Ok(signed)
+    }
+
+    /// Signature (SHA256 + the key's scheme) over `data`, verifiable with `PublicKey::verify`
+    pub fn sign(&self, data: &[u8]) -> Result<Vec<u8>, ErrorStack> {
+        let mut signer = Signer::new(MessageDigest::sha256(), &self.private_key)?;
+        signer.sign_oneshot_to_vec(data)
+    }
+
+    /// Decrypts data encrypted with `PublicKey::encrypt` for this key
+    pub fn decrypt(&self, data: &[u8]) -> Result<Vec<u8>, ErrorStack> {
+        let mut decrypter = Decrypter::new(&self.private_key)?;
+        decrypter.set_rsa_padding(Padding::PKCS1_OAEP)?;
+        let mut out = vec![0; decrypter.decrypt_len(data)?];
+        let len = decrypter.decrypt(data, &mut out)?;
+        out.truncate(len);
+        Ok(out)
     }
 
     pub fn to_pem_with_password(&self, password: &str) -> Vec<u8> {

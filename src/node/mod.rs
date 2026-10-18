@@ -1,17 +1,23 @@
 pub mod data;
+pub mod identity;
 pub mod logger;
 pub mod ui;
 
 mod db_interactions;
-mod resolve_requests;
+mod miner;
+pub(crate) mod resolve_requests;
 mod stream;
+pub mod sync;
 mod thread_pool;
 mod utils;
 
 pub use resolve_requests::messages::{GetDataMessage, Message};
 
 use crate::chain::block::Block;
+use crate::chain::utxo::PublicKey;
 use crate::chain::{transaction::Transaction, Chain};
+use crate::error_handling::CleytoResult;
+use crate::node::identity::NodeIdentity;
 use crate::configs::ConfigPaths;
 use crate::node::logger::Logger;
 use crate::remove_name_from_running_servers;
@@ -26,6 +32,7 @@ use std::fs::{self};
 use std::net::SocketAddr;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{
     collections::HashMap,
@@ -37,10 +44,18 @@ use std::{
 pub use stream::Stream;
 use thread_pool::custom_thread_pool::ThreadPool;
 
-#[derive(Serialize, Deserialize, PartialEq, Hash, Eq, Clone)]
+#[derive(Serialize, Deserialize, PartialEq, Hash, Eq, Clone, Debug)]
 pub struct ConnectedNodeInfo {
+    /// PEM of the node's public key
     pub public_key: Vec<u8>,
     pub address: SocketAddr,
+}
+
+impl ConnectedNodeInfo {
+    /// The node's key as DER, the format used in outputs and as `Block::miner_key`
+    pub fn der_key(&self) -> CleytoResult<PublicKey> {
+        PublicKey::from_pem(&self.public_key)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,6 +64,14 @@ pub struct NodeState {
     chain: Chain,
     transactions_pool: Vec<Transaction>,
     connected_nodes: HashSet<ConnectedNodeInfo>,
+
+    /// Regenerated on every start, a node's identity lives as long as the process
+    #[serde(skip)]
+    identity: NodeIdentity,
+
+    /// Address this node listens on, set when it starts running
+    #[serde(skip)]
+    address: Option<SocketAddr>,
 }
 impl NodeState {
     pub fn new(
@@ -62,19 +85,54 @@ impl NodeState {
             chain,
             transactions_pool,
             connected_nodes,
+            identity: NodeIdentity::generate(),
+            address: None,
         }
     }
 
-    fn on_update(&self) {
-        // TODO update NodeState
+    /// Called after every change to the chain: drops the pool's transactions that are no
+    /// longer valid (their inputs were spent by the new blocks)
+    fn on_update(&mut self) {
+        self.transactions_pool =
+            self.chain.filter_valid_pool(&self.transactions_pool);
     }
 
     pub fn push_to_transaction_pool(&mut self, transaction: Transaction) {
         self.transactions_pool.push(transaction);
-        self.on_update();
     }
+
+    /// Adds the block without validating it
     pub fn push_to_chain(&mut self, block: Block) {
         self.chain.add_block(block);
+        self.on_update();
+    }
+
+    /// Validates the block and adds it on top of the chain
+    pub fn try_push_to_chain(&mut self, block: Block) -> CleytoResult<()> {
+        self.chain.try_add_block(block)?;
+        self.on_update();
+        Ok(())
+    }
+
+    /// Replaces the chain (after a chain conflict was resolved in favour of `chain`). The
+    /// transactions of the dropped blocks go back to the pool if they are still valid.
+    pub fn replace_chain(&mut self, chain: Chain) {
+        let fork_height = self
+            .chain
+            .blocks
+            .iter()
+            .zip(chain.blocks.iter())
+            .take_while(|(mine, theirs)| mine.hash() == theirs.hash())
+            .count();
+
+        let dropped = self.chain.blocks[fork_height..]
+            .iter()
+            .flat_map(|block| block.transactions().iter().skip(1).cloned());
+        let pool: Vec<Transaction> =
+            dropped.chain(self.transactions_pool.drain(..)).collect();
+
+        self.chain = chain;
+        self.transactions_pool = pool;
         self.on_update();
     }
 
@@ -84,14 +142,78 @@ impl NodeState {
     pub fn transactions_pool(&self) -> &Vec<Transaction> {
         &self.transactions_pool
     }
+    pub fn connected_nodes(&self) -> &HashSet<ConnectedNodeInfo> {
+        &self.connected_nodes
+    }
+    pub fn add_connected_node(&mut self, node: ConnectedNodeInfo) -> bool {
+        if Some(node.address) == self.address {
+            return false;
+        }
+        self.connected_nodes.insert(node)
+    }
+    pub fn identity(&self) -> &NodeIdentity {
+        &self.identity
+    }
+    pub fn set_identity(&mut self, identity: NodeIdentity) {
+        self.identity = identity;
+    }
+    pub fn address(&self) -> Option<SocketAddr> {
+        self.address
+    }
+    /// How this node is known to the others, None before it starts running
+    pub fn self_info(&self) -> Option<ConnectedNodeInfo> {
+        self.address.map(|address| self.identity.info(address))
+    }
+
+    /// Nodes that can hold a part of the CAR: those who mined at least
+    /// `MIN_BLOCKS_TO_BE_ELIGIBLE` blocks of the current chain (blocks of dropped forks don't
+    /// count) and that this node knows how to reach (or itself). Sorted by key, so every node
+    /// with the same chain and peers computes the same list.
+    pub fn eligible_nodes(&self) -> Vec<ConnectedNodeInfo> {
+        let mined = self.chain.blocks_mined_by();
+        let mut known: Vec<ConnectedNodeInfo> =
+            self.connected_nodes.iter().cloned().collect();
+        known.extend(self.self_info());
+
+        let mut eligible: Vec<ConnectedNodeInfo> = known
+            .into_iter()
+            .filter(|node| {
+                node.der_key().is_ok_and(|key| {
+                    mined.get(&key).copied().unwrap_or(0)
+                        >= crate::chain::utils::MIN_BLOCKS_TO_BE_ELIGIBLE
+                })
+            })
+            .collect();
+        eligible.sort_by(|a, b| a.public_key.cmp(&b.public_key));
+        eligible.dedup_by(|a, b| a.public_key == b.public_key);
+        eligible
+    }
 }
 impl Default for NodeState {
     fn default() -> Self {
-        NodeState {
-            status: true,
-            chain: Chain::new(vec![]),
-            transactions_pool: Vec::new(),
-            connected_nodes: HashSet::new(),
+        NodeState::new(true, Chain::new(vec![]), Vec::new(), HashSet::new())
+    }
+}
+
+/// How a node runs
+#[derive(Clone)]
+pub struct RunOptions {
+    pub port: u16,
+    /// Mine blocks with the transactions of the pool
+    pub mine: bool,
+    /// Minimum time between two blocks mined by this node, so that it doesn't flood the network
+    /// with empty blocks
+    pub min_block_interval: Duration,
+    /// Address of the discovery server, where the node registers and finds the others
+    pub discovery: Option<SocketAddr>,
+}
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            port: Node::DEFAULT_PORT,
+            mine: false,
+            min_block_interval: Duration::from_secs(1),
+            discovery: None,
         }
     }
 }
@@ -181,12 +303,12 @@ impl Node {
         );
         (
             Node {
-                state: Arc::new(Mutex::new(NodeState {
-                    status: true,
+                state: Arc::new(Mutex::new(NodeState::new(
+                    true,
                     chain,
-                    transactions_pool: Vec::new(),
-                    connected_nodes: HashSet::new(),
-                })),
+                    Vec::new(),
+                    HashSet::new(),
+                ))),
                 logger,
                 config,
                 name,
@@ -196,7 +318,7 @@ impl Node {
         )
     }
 
-    fn parse_http_request<R: Read>(
+    pub(crate) fn parse_http_request<R: Read>(
         buf_reader: &mut BufReader<R>,
     ) -> Result<HTTPRequest, HTTPParseError> {
         let mut http_headers: HashMap<String, String> = HashMap::new();
@@ -338,6 +460,14 @@ impl Node {
             }
         };
 
+        self.run_with(RunOptions {
+            port,
+            ..RunOptions::default()
+        });
+    }
+
+    pub fn run_with(&mut self, options: RunOptions) {
+        let port = options.port;
         println!("Running node of name {}", self.name);
 
         let tcp_listener = match TcpListener::bind(format!("127.0.0.1:{port}"))
@@ -345,6 +475,29 @@ impl Node {
             Ok(l) => l,
             Err(_) => panic!("Trying to create another node in the same port"),
         };
+        self.state.lock().unwrap().address =
+            Some(tcp_listener.local_addr().unwrap());
+
+        // Background work, stopped together with the node
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut background = Vec::new();
+        if let Some(discovery) = options.discovery {
+            let state = Arc::clone(&self.state);
+            let stop = Arc::clone(&stop);
+            let logger = Arc::clone(&self.logger);
+            background.push(thread::spawn(move || {
+                sync::discovery_loop(state, discovery, stop, logger)
+            }));
+        }
+        if options.mine {
+            let state = Arc::clone(&self.state);
+            let stop = Arc::clone(&stop);
+            let logger = Arc::clone(&self.logger);
+            let interval = options.min_block_interval;
+            background.push(thread::spawn(move || {
+                miner::mining_loop(state, stop, interval, logger)
+            }));
+        }
 
         tcp_listener
             .set_nonblocking(true)
@@ -417,6 +570,11 @@ impl Node {
                 }
             }
         }
+        stop.store(true, Ordering::Relaxed);
+        for handle in background {
+            let _ = handle.join();
+        }
+
         let _ = std::fs::remove_file(self.socket_location.clone());
         remove_name_from_running_servers(self.name.clone());
         println!("Dropping thread pool");

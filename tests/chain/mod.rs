@@ -1,3 +1,4 @@
+mod block_validation;
 mod create_block_and_add_chain;
 mod create_wallets_and_send_transaction;
 mod test_chain;

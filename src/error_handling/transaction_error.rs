@@ -37,6 +37,9 @@ pub enum TransactionError {
     DuplicateInput,
     UtxoNotFound,
     ValueOverflow,
+    FrozenUtxo,
+    OfflineTransactionOutsideResync,
+    InvalidDeposit,
 }
 impl fmt::Display for TransactionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -100,6 +103,27 @@ impl fmt::Display for TransactionError {
             }
             TransactionError::ValueOverflow => {
                 write!(f, "The values of the transaction overflow a u64.")
+            }
+            TransactionError::FrozenUtxo => {
+                write!(
+                    f,
+                    "One of the inputs is frozen for offline use, it can only be spent offline \
+                    until its offline wallet resynchronizes."
+                )
+            }
+            TransactionError::OfflineTransactionOutsideResync => {
+                write!(
+                    f,
+                    "Offline transactions only reach the chain through the resynchronization of \
+                    an offline wallet."
+                )
+            }
+            TransactionError::InvalidDeposit => {
+                write!(
+                    f,
+                    "A deposit must pay its first output to the offline wallet and can't be an \
+                    offline transaction."
+                )
             }
         }
     }

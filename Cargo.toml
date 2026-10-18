@@ -33,3 +33,6 @@ serde_bytes = "0.11.19"
 regex = "1.12.4"
 serial_test = "3.5.0"
 async-std = "1.13.2"
+frost-ed25519 = "3"
+# Same rand_core version used by frost-ed25519, with OsRng
+rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"] }
