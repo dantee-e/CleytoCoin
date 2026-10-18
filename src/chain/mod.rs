@@ -18,6 +18,7 @@ use crate::chain::{
     wallet::Wallet,
 };
 use crate::error_handling::{BlockError, CleytoResult, TransactionError};
+use crate::offline::resync::OfflineState;
 use std::collections::{HashMap, HashSet};
 
 fn default_difficulty() -> u8 {
@@ -32,6 +33,9 @@ pub struct Chain {
     /// Leading hex zeros every mined block hash needs
     #[serde(default = "default_difficulty")]
     pub difficulty: u8,
+    /// Frozen coins, deposits, authorizations and CVRs, updated as blocks are added
+    #[serde(default)]
+    pub offline: OfflineState,
 }
 
 impl Chain {
@@ -47,6 +51,7 @@ impl Chain {
             blocks: Vec::new(),
             utxos: UtxoSet::default(),
             difficulty,
+            offline: OfflineState::default(),
         };
         chain.create_genesis_block(genesis_outputs);
         chain
@@ -68,6 +73,7 @@ impl Chain {
             blocks: Vec::new(),
             utxos: UtxoSet::default(),
             difficulty,
+            offline: OfflineState::default(),
         };
         chain.add_block(genesis);
         for block in blocks {
@@ -125,22 +131,32 @@ impl Chain {
         }
 
         let mut utxos = self.utxos.clone();
+        let mut offline = self.offline.clone();
         let mut fees: u64 = 0;
         for (index, transaction) in transactions.iter().enumerate() {
             if transaction.is_coinbase() || transaction.inputs.is_empty() {
                 Err(BlockError::MisplacedCoinbase)?
             }
             let fee = self
-                .validate_transaction_with(transaction, &utxos)
+                .validate_transaction_in(transaction, &utxos, &offline)
                 .map_err(|e| match e {
                     crate::error_handling::CleytonError::TransactionError(e) => {
                         BlockError::InvalidTransaction(index + 1, e).into()
                     }
                     e => e,
                 })?;
+            offline.apply_transaction(transaction, block.height());
             utxos.apply(transaction);
             fees = fees.saturating_add(fee);
         }
+        utxos.apply(coinbase);
+
+        Self::apply_offline_data(
+            block,
+            &mut utxos,
+            &mut offline,
+            &self.blocks_mined_by(),
+        )?;
 
         let coinbase_value = TransactionOutput::checked_sum(&coinbase.outputs)
             .ok_or(BlockError::CoinbaseTooBig)?;
@@ -168,6 +184,8 @@ impl Chain {
     /// after adding blocks, which may have spent the pool's inputs.
     pub fn filter_valid_pool(&self, pool: &[Transaction]) -> Vec<Transaction> {
         let mut utxos = self.utxos.clone();
+        let mut offline = self.offline.clone();
+        let height = self.get_last_index() + 1;
         let mut spent: HashSet<OutPoint> = HashSet::new();
         let mut valid = Vec::new();
         for transaction in pool {
@@ -178,8 +196,12 @@ impl Chain {
             {
                 continue;
             }
-            if self.validate_transaction_with(transaction, &utxos).is_ok() {
+            if self
+                .validate_transaction_in(transaction, &utxos, &offline)
+                .is_ok()
+            {
                 spent.extend(transaction.inputs.iter().map(|input| input.prev));
+                offline.apply_transaction(transaction, height);
                 utxos.apply(transaction);
                 valid.push(transaction.clone());
             }
@@ -190,9 +212,47 @@ impl Chain {
     /// Adds block without checking anything
     pub fn add_block(&mut self, block: Block) {
         for transaction in &block.transactions {
+            self.offline.apply_transaction(transaction, block.height());
             self.utxos.apply(transaction);
         }
+        let mined = self.blocks_mined_by();
+        // Invalid offline data is skipped, it would have been rejected by validate_block
+        let _ = Self::apply_offline_data(
+            &block,
+            &mut self.utxos,
+            &mut self.offline,
+            &mined,
+        );
         self.blocks.push(block);
+    }
+
+    /// Checks and applies the offline data of a block (after its transactions) to the given
+    /// state: new CVRs, deposit authorizations and resynchronizations, in this order
+    fn apply_offline_data(
+        block: &Block,
+        utxos: &mut UtxoSet,
+        offline: &mut OfflineState,
+        mined: &HashMap<PublicKey, usize>,
+    ) -> Result<(), BlockError> {
+        let data = block.offline_data();
+        for record in &data.network_keys {
+            offline
+                .check_network_key(record, mined)
+                .map_err(BlockError::InvalidOfflineData)?;
+            offline.network_keys.push(record.clone());
+        }
+        for authorization in &data.authorizations {
+            offline
+                .check_authorization(authorization, block.height())
+                .map_err(BlockError::InvalidOfflineData)?;
+            offline.apply_authorization(authorization.clone());
+        }
+        for resync in &data.resyncs {
+            offline
+                .settle_resync(resync, utxos)
+                .map_err(BlockError::InvalidOfflineData)?;
+        }
+        Ok(())
     }
 
     pub fn create_genesis_block(
@@ -219,9 +279,22 @@ impl Chain {
         transaction: &Transaction,
         utxos: &UtxoSet,
     ) -> CleytoResult<u64> {
+        self.validate_transaction_in(transaction, utxos, &self.offline)
+    }
+
+    /// Same as `validate_transaction`, against other UTXO and offline states. Besides the
+    /// signatures and values, checks the offline rules: frozen coins can't be spent and
+    /// offline transactions can only come in through a resynchronization.
+    pub fn validate_transaction_in(
+        &self,
+        transaction: &Transaction,
+        utxos: &UtxoSet,
+        offline: &OfflineState,
+    ) -> CleytoResult<u64> {
         if transaction.is_coinbase() {
             Err(TransactionError::NoInputs)?
         }
+        offline.check_transaction(transaction)?;
         transaction.verify(utxos)
     }
 

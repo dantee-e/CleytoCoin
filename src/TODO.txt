@@ -1,5 +1,5 @@
-- Encontrar nodes
-
-- Quando fechar o bloco, emitir essa info pra outros nodes
-
-- Minerar o bloco
+- Redistribuir a CAR com frost refresh/repair em vez de refazer o DKG (mantendo a mesma CVR)
+- TEE real (SGX/TrustZone) no lugar do módulo simulado, com sealing de verdade
+- Limite de tempo para gastar UTXOs offline (reautorização)
+- Persistir a chain do node em disco (node/data.rs ainda não é usado pelo node)
+- Serializar chaves e assinaturas como hex/base64 (as ofertas offline ficam grandes em JSON)

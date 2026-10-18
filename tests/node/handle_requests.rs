@@ -156,7 +156,6 @@ mod handle_connection_tests {
         assert_eq!(state.lock().unwrap().transactions_pool().len(), 1);
     }
 
-    #[ignore = "KeyRefresh not implemented"]
     #[tokio::test]
     async fn test_post_messages_success() {
         // TODO: replace with real message payload shape if not this simple.

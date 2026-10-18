@@ -1,4 +1,5 @@
 pub mod data;
+pub mod dtss;
 pub mod identity;
 pub mod logger;
 pub mod ui;
@@ -72,6 +73,14 @@ pub struct NodeState {
     /// Address this node listens on, set when it starts running
     #[serde(skip)]
     address: Option<SocketAddr>,
+
+    /// DKG sessions, key shares of the CAR and signatures in progress
+    #[serde(skip)]
+    pub(crate) dtss: dtss::DtssState,
+
+    /// CVRs, deposit authorizations and resynchronizations waiting to be mined
+    #[serde(skip)]
+    pub(crate) pending_offline: crate::offline::resync::OfflineBlockData,
 }
 impl NodeState {
     pub fn new(
@@ -87,6 +96,8 @@ impl NodeState {
             connected_nodes,
             identity: NodeIdentity::generate(),
             address: None,
+            dtss: dtss::DtssState::default(),
+            pending_offline: Default::default(),
         }
     }
 
@@ -125,11 +136,24 @@ impl NodeState {
             .take_while(|(mine, theirs)| mine.hash() == theirs.hash())
             .count();
 
-        let dropped = self.chain.blocks[fork_height..]
+        let dropped_blocks = &self.chain.blocks[fork_height..];
+        let dropped = dropped_blocks
             .iter()
             .flat_map(|block| block.transactions().iter().skip(1).cloned());
         let pool: Vec<Transaction> =
             dropped.chain(self.transactions_pool.drain(..)).collect();
+
+        // The offline data of the dropped blocks goes back to be mined again too. The invalid
+        // part is pruned after the update.
+        for block in dropped_blocks {
+            let data = block.offline_data();
+            let pending = &mut self.pending_offline;
+            pending.network_keys.extend(data.network_keys.iter().cloned());
+            pending
+                .authorizations
+                .extend(data.authorizations.iter().cloned());
+            pending.resyncs.extend(data.resyncs.iter().cloned());
+        }
 
         self.chain = chain;
         self.transactions_pool = pool;
@@ -141,6 +165,16 @@ impl NodeState {
     }
     pub fn transactions_pool(&self) -> &Vec<Transaction> {
         &self.transactions_pool
+    }
+    pub fn pending_offline(&self) -> &crate::offline::resync::OfflineBlockData {
+        &self.pending_offline
+    }
+    /// Whether this node holds a share of the latest CAR
+    pub fn holds_car_share(&self) -> bool {
+        self.chain
+            .offline
+            .latest_network_key()
+            .is_some_and(|key| self.dtss.has_share_of(key))
     }
     pub fn connected_nodes(&self) -> &HashSet<ConnectedNodeInfo> {
         &self.connected_nodes
@@ -206,6 +240,9 @@ pub struct RunOptions {
     pub min_block_interval: Duration,
     /// Address of the discovery server, where the node registers and finds the others
     pub discovery: Option<SocketAddr>,
+    /// PEM private key the node uses as identity, receiving the rewards of the blocks it mines.
+    /// A new one is generated when not given.
+    pub key_file: Option<PathBuf>,
 }
 impl Default for RunOptions {
     fn default() -> Self {
@@ -214,6 +251,7 @@ impl Default for RunOptions {
             mine: false,
             min_block_interval: Duration::from_secs(1),
             discovery: None,
+            key_file: None,
         }
     }
 }
@@ -366,8 +404,11 @@ impl Node {
             }
 
             if let Some((key, value)) = line.split_once(":") {
-                http_headers
-                    .insert(key.trim().to_string(), value.trim().to_string());
+                // Header names are case insensitive
+                http_headers.insert(
+                    key.trim().to_ascii_lowercase(),
+                    value.trim().to_string(),
+                );
             } else {
                 return Err(HTTPParseError::InvalidRequestLine);
             };
@@ -469,6 +510,16 @@ impl Node {
     pub fn run_with(&mut self, options: RunOptions) {
         let port = options.port;
         println!("Running node of name {}", self.name);
+
+        if let Some(key_file) = &options.key_file {
+            let pem = fs::read(key_file).expect("Could not read the node's key file");
+            let key = openssl::pkey::PKey::private_key_from_pem(&pem)
+                .expect("Invalid node key (it must be a PEM without password)");
+            self.state
+                .lock()
+                .unwrap()
+                .set_identity(NodeIdentity::from_key(key.into()));
+        }
 
         let tcp_listener = match TcpListener::bind(format!("127.0.0.1:{port}"))
         {

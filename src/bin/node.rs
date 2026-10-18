@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use cleyto_coin::{
@@ -48,6 +49,11 @@ enum Args {
         /// Address of the discovery server, e.g. 127.0.0.1:9400
         #[structopt(long)]
         discovery: Option<SocketAddr>,
+
+        /// Private key (PEM without password) used as the node's identity, it receives the
+        /// rewards of the mined blocks
+        #[structopt(long, parse(from_os_str))]
+        key_file: Option<PathBuf>,
     },
 }
 
@@ -72,6 +78,7 @@ fn main() {
             mine,
             min_block_interval_ms,
             discovery,
+            key_file,
         } => {
             let server_name = if let Some(name) = name {
                 name
@@ -86,6 +93,7 @@ fn main() {
                 mine,
                 min_block_interval: Duration::from_millis(min_block_interval_ms),
                 discovery,
+                key_file: key_file.clone(),
             };
 
             if gui {
@@ -107,6 +115,10 @@ fn main() {
                 if let Some(discovery) = discovery {
                     extra_args.push("--discovery".to_string());
                     extra_args.push(discovery.to_string());
+                }
+                if let Some(key_file) = key_file {
+                    extra_args.push("--key-file".to_string());
+                    extra_args.push(key_file.to_string_lossy().to_string());
                 }
                 run_server_new_process(server_name.clone(), extra_args);
             }

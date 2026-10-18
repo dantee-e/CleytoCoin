@@ -71,7 +71,7 @@ cargo run --bin node start --gui
 The server with the GUI will block the terminal, while just running the start creates a new process, which has to be killed afterwards using the [kill command](#killing-the-node)
 
 
-The node will start and connect to the network. For now, only full nodes are available and they don't have yet the capacity for mining
+The node will start and connect to the network. See [Running a network](#running-a-network) for the options to mine and to find other nodes.
 
 ### Killing the node
 
@@ -128,24 +128,59 @@ cargo run --bin cleyto-coin-wallet send \
     [-p <password>]
 ```
 
-### Mining [Under develpment]
+### Running a network
 
-Start mining by running:
-
-```bash
-cargo run --bin cleyto-coin-miner start --mining-key <your_private_key>
-```
-
-### Stopping the node
-
-To stop the node, on the terminal window running your server, press `CTRL+C`, `q` or `Esc`
-
-**Running the server without the GUI is not yet implemented**
-If you ran it without the GUI, use the command
+Nodes find each other through a discovery server:
 
 ```bash
-cargo run --bin cleyto-coin stop # Not yet implemented
+cargo run --release --bin discovery -- --port 9400
 ```
+
+Then start each node on its own port. `--mine` makes it mine, and `--key-file` sets the key that
+receives its mining rewards (a PEM without password, e.g. one created with `generate`):
+
+```bash
+cargo run --release --bin node start --blocking --port 9473 --mine \
+    --discovery 127.0.0.1:9400 --key-file ./keys/miner.pem
+```
+
+Blocks are validated before being added (proof of work, merkle root, coinbase, transactions) and
+chain conflicts are resolved with the longest chain rule. `GET /status` shows the height, the
+peers and the number of eligible nodes (active nodes that mined blocks of the current chain).
+
+## Offline payments
+
+Once there are `MIN_NODES_FOR_CAR` (3) eligible nodes, they run a distributed key generation
+(FROST, Ed25519) creating the network's signing key (CAR), which no node has entirely: a threshold
+of them must cooperate to sign. Its verifying key (CVR) is published on the chain. When the set of
+eligible nodes changes, a new DKG creates a new epoch of the key.
+
+Offline wallets are a simulated TEE (holding the offline key, the counter θ and the coins) plus a
+local blockchain signed by the TEE. The messages between two wallets are exchanged as files:
+
+```bash
+W="cargo run --release --bin cleyto_coin_wallet -- offline"
+
+$W --dir alice init
+# Deposits 3000 of an online wallet to alice. The coins are frozen on the network, and after
+# DEPOSIT_CONFIRMATIONS blocks the nodes holding the CAR sign the authorization.
+$W --dir alice deposit --sender-key-file ./keys/miner.pem --amount 3000
+$W --dir alice import              # once authorized
+
+# Offline payment: bob asks, alice pays, bob answers, alice finishes
+$W --dir bob init
+$W --dir bob request --amount 1200 --out request.json
+$W --dir alice pay --request request.json --out offer.json
+$W --dir bob accept --offer offer.json --out response.json
+$W --dir alice finish --response response.json
+
+# Back online: the network checks bob's local chain, settles the payments in it and releases
+# his coins, which can then be moved to an online wallet
+$W --dir bob resync
+$W --dir bob withdraw --to-key-file ./keys/bob_online.pub
+```
+
+`$W --dir <wallet> info` shows a wallet's ovk, balance and θ.
 
 ## Testing
 

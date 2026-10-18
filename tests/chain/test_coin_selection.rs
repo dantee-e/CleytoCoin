@@ -62,3 +62,16 @@ fn test_get_utxo_wallet() {
         check_selection(&wallet1.get_utxos(amount).unwrap(), &utxos, amount);
     }
 }
+
+#[test]
+fn coin_selection_with_many_equal_coins_terminates() {
+    let (mut wallet, _) = Wallet::new();
+    // Like a miner's wallet: many coinbases of the same value, all bigger than the amount
+    let coins = (0..60).map(|i| coin(i, 5000, &wallet)).collect();
+    wallet.add_utxos(coins);
+
+    let started = std::time::Instant::now();
+    let selected = wallet.get_utxos(3000).unwrap();
+    assert!(UTXO::sum(&selected) >= 3000);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}

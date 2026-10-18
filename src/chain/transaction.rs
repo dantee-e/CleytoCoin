@@ -1,5 +1,6 @@
 use super::wallet::Wallet;
 use crate::chain::utxo::OutPoint;
+use crate::chain::utxo::PublicKey;
 use crate::chain::utxo::TransactionInput;
 use crate::chain::utxo::TransactionOutput;
 use crate::chain::utxo::UtxoSet;
@@ -23,6 +24,13 @@ pub struct Transaction {
     /// Only set on coinbase transactions. Makes two coinbases paying the same amount to the
     /// same key have different txids (otherwise the second would overwrite the first's outputs)
     pub coinbase_height: Option<u64>,
+    /// Deposit to an offline wallet (tx.deposit in the proposal): the first output pays the
+    /// wallet's ovk and is frozen on the network until the wallet resynchronizes
+    #[serde(default)]
+    pub deposit: bool,
+    /// Created offline by a wallet's TEE. Only reaches the chain when a wallet resynchronizes.
+    #[serde(default)]
+    pub offline: bool,
     /// Informative only, not part of the txid
     pub date: DateTime<Utc>,
 }
@@ -50,6 +58,8 @@ impl Transaction {
             }
             None => bytes.push(0),
         }
+        bytes.push(self.deposit as u8);
+        bytes.push(self.offline as u8);
 
         bytes.extend((self.inputs.len() as u64).to_be_bytes());
         for input in &self.inputs {
@@ -86,8 +96,33 @@ impl Transaction {
             inputs,
             outputs,
             coinbase_height: None,
+            deposit: false,
+            offline: false,
             date: Utc::now(),
         })
+    }
+
+    /// Unsigned deposit of `amount` to the offline wallet `ovk` (the first output), with the
+    /// `change` outputs after it
+    pub fn new_deposit(
+        inputs: Vec<TransactionInput>,
+        ovk: PublicKey,
+        amount: u64,
+        change: Vec<TransactionOutput>,
+    ) -> CleytoResult<Self> {
+        let mut outputs = vec![TransactionOutput::new(amount, ovk)];
+        outputs.extend(change);
+        let mut transaction = Self::new(inputs, outputs)?;
+        transaction.deposit = true;
+        Ok(transaction)
+    }
+
+    /// Output frozen by a deposit
+    pub fn deposited_utxo(&self) -> Option<UTXO> {
+        if !self.deposit {
+            return None;
+        }
+        self.new_utxos().into_iter().next()
     }
 
     /// Transaction that creates coins out of nothing. Only valid as the first transaction of a
@@ -98,6 +133,8 @@ impl Transaction {
             inputs: Vec::new(),
             outputs,
             coinbase_height: Some(height),
+            deposit: false,
+            offline: false,
             date: Utc::now(),
         }
     }

@@ -19,11 +19,15 @@ pub fn mining_loop(
     logger: Arc<Logger>,
 ) {
     let mut last_block = Instant::now() - min_block_interval;
+    // Random extra wait, so that nodes mining at the same rate don't keep finding blocks at
+    // the same time (forks)
+    let mut jitter = Duration::ZERO;
 
     while !stop.load(Ordering::Relaxed) {
         let since_last = last_block.elapsed();
-        if since_last < min_block_interval {
-            thread::sleep((min_block_interval - since_last).min(Duration::from_millis(50)));
+        let wait = min_block_interval + jitter;
+        if since_last < wait {
+            thread::sleep((wait - since_last).min(Duration::from_millis(50)));
             continue;
         }
 
@@ -61,6 +65,7 @@ pub fn mining_loop(
 
         if let Some(connected_nodes) = added {
             last_block = Instant::now();
+            jitter = min_block_interval.mul_f64(rand::random::<f64>());
             logger.log(format!(
                 "Mined block {} at height {}",
                 block.hash(),

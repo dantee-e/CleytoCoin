@@ -13,7 +13,7 @@ use crate::chain::Chain;
 use crate::discovery;
 use crate::node::logger::Logger;
 use crate::node::resolve_requests::messages::send::send_message;
-use crate::node::{ConnectedNodeInfo, Message, NodeState};
+use crate::node::{dtss, ConnectedNodeInfo, Message, NodeState};
 
 /// Time between two registrations on the discovery server
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
@@ -111,8 +111,18 @@ pub fn discovery_loop(
     }
 }
 
-/// Work done after the chain changes (block mined, received, or chain replaced)
-pub fn after_chain_update(_state: &Arc<Mutex<NodeState>>) {}
+/// Work done after the chain changes (block mined, received, or chain replaced): the DTSS
+/// (a new DKG if the eligible nodes changed, authorizing deposits with enough confirmations)
+pub fn after_chain_update(state: &Arc<Mutex<NodeState>>) {
+    let (outgoing, to_coordinate) = state.lock().unwrap().dtss_after_update();
+    dtss::deliver(outgoing);
+    for txid in to_coordinate {
+        let state = Arc::clone(state);
+        thread::spawn(move || dtss::coordinate_authorization(&state, txid));
+    }
+}
 
 /// Adds to a block being mined the data that isn't transactions
-pub fn fill_candidate_extras(_state: &NodeState, _block: &mut Block) {}
+pub fn fill_candidate_extras(state: &NodeState, block: &mut Block) {
+    dtss::fill_offline_data(state, block);
+}

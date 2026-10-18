@@ -17,6 +17,8 @@ use cleyto_coin::{
 use serial_test::serial;
 
 
+pub mod offline;
+
 pub const DISCOVERY_PORT: u16 = 9600;
 
 /// Kills the nodes and the discovery server when dropped, so a failing assert doesn't leave
@@ -57,6 +59,7 @@ impl Network {
             mine,
             min_block_interval: Duration::from_millis(200),
             discovery: Some(format!("127.0.0.1:{discovery_port}").parse().unwrap()),
+            ..RunOptions::default()
         };
         let (name, state) =
             run_server_thread_with_options(name.to_string(), chain, options);

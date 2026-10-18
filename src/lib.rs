@@ -21,6 +21,8 @@ use std::{sync::Arc, thread};
 
 pub mod chain;
 pub mod discovery;
+pub mod dtss;
+pub mod offline;
 mod configs;
 pub mod error_handling;
 pub mod node;
@@ -33,12 +35,12 @@ pub use configs::{
 /// Node the wallet commands talk to when no other is given
 pub const DEFAULT_NODE_URL: &str = "http://localhost:9473";
 
-/// Asks the node for the unspent outputs owned by `owner`
-pub async fn fetch_utxos(
+/// Sends a message to the node's /messages endpoint, returns the status and the body
+async fn post_message(
     node_url: &str,
-    owner: &chain::utxo::PublicKey,
-) -> CleytoResult<Vec<UTXO>> {
-    let body = serde_json::to_string(&Message::GetUtxos(owner.clone()))?;
+    message: &Message,
+) -> CleytoResult<(StatusCode, String)> {
+    let body = serde_json::to_string(message)?;
     let response = Client::new()
         .post(format!("{node_url}/messages"))
         .header("Content-Type", "application/json")
@@ -46,11 +48,58 @@ pub async fn fetch_utxos(
         .send()
         .await
         .map_err(|e| TransactionError::ConnectionError(e.to_string()))?;
+    let status = response.status();
     let text = response
         .text()
         .await
         .map_err(|e| TransactionError::ConnectionError(e.to_string()))?;
+    Ok((status, text))
+}
+
+/// Asks the node for the unspent outputs owned by `owner`
+pub async fn fetch_utxos(
+    node_url: &str,
+    owner: &chain::utxo::PublicKey,
+) -> CleytoResult<Vec<UTXO>> {
+    let (_, text) =
+        post_message(node_url, &Message::GetUtxos(owner.clone())).await?;
     Ok(serde_json::from_str(&text)?)
+}
+
+/// The CVRs the network published, for offline wallets to trust
+pub async fn fetch_network_keys(
+    node_url: &str,
+) -> CleytoResult<Vec<offline::authorization::NetworkKeyRecord>> {
+    let (_, text) = post_message(node_url, &Message::GetNetworkKeys).await?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+/// σ_rede(txd) of a deposit, None while the network didn't authorize it
+pub async fn fetch_deposit_authorization(
+    node_url: &str,
+    deposit_txid: [u8; 32],
+) -> CleytoResult<Option<offline::authorization::DepositAuthorization>> {
+    let (status, text) =
+        post_message(node_url, &Message::GetDepositAuthorization(deposit_txid))
+            .await?;
+    if status != StatusCode::OK {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::from_str(&text)?))
+}
+
+/// Submits an offline wallet's local chain for resynchronization
+pub async fn submit_resync(
+    node_url: &str,
+    record: offline::resync::ResyncRecord,
+) -> CleytoResult<()> {
+    let (status, text) = post_message(node_url, &Message::Resync(record)).await?;
+    if status != StatusCode::OK {
+        return Err(CleytonError::OfflineError(format!(
+            "The node refused the resynchronization: {text}"
+        )));
+    }
+    Ok(())
 }
 
 pub async fn send_transaction_to(

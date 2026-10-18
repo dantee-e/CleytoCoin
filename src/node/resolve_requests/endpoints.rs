@@ -16,6 +16,8 @@ use crate::chain::transaction::Transaction;
 use crate::node::resolve_requests::messages::process::{
     process_new_node, process_new_transaction,
 };
+use crate::node::dtss;
+use crate::node::resolve_requests::messages::send::send_message;
 use crate::node::NodeState;
 
 use chrono::Utc;
@@ -23,6 +25,7 @@ use core::panic;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::thread;
 
 // pub type POSTFunc = fn(&POSTData, Arc<Mutex<NodeState>>) -> HTTPResult;
 // pub type GETFunc = fn(&GETData, Arc<Mutex<NodeState>>) -> HTTPResult;
@@ -104,6 +107,62 @@ pub fn messages(data: &POSTData, state: Arc<Mutex<NodeState>>) -> HTTPResult {
             let utxos = state.lock().unwrap().chain.utxos_owned_by(&owner);
             return_json(serde_json::to_value(utxos).unwrap())
         }
+        Message::Dtss(message) => {
+            let result = state.lock().unwrap().handle_dtss(message);
+            let (answer, outgoing) = result.map_err(|e| {
+                HTTPResponseError::BadRequest(Some(e.to_string()))
+            })?;
+            thread::spawn(move || dtss::deliver(outgoing));
+            match answer {
+                Some(answer) => {
+                    return_json(serde_json::to_value(answer).unwrap())
+                }
+                None => Ok(HTTPResponse::OK(None)),
+            }
+        }
+        Message::NetworkKey(record) => {
+            let added = state.lock().unwrap().add_pending_network_key(record.clone());
+            if added {
+                relay(state, Message::NetworkKey(record));
+            }
+            Ok(HTTPResponse::OK(None))
+        }
+        Message::DepositAuthorization(authorization) => {
+            let added = state
+                .lock()
+                .unwrap()
+                .add_pending_authorization(authorization.clone());
+            if added {
+                relay(state, Message::DepositAuthorization(authorization));
+            }
+            Ok(HTTPResponse::OK(None))
+        }
+        Message::Resync(record) => {
+            let added = state
+                .lock()
+                .unwrap()
+                .add_pending_resync(record.clone())
+                .map_err(|e| HTTPResponseError::BadRequest(Some(e.to_string())))?;
+            if added {
+                relay(state, Message::Resync(record));
+            }
+            Ok(HTTPResponse::OK(None))
+        }
+        Message::GetDepositAuthorization(txid) => {
+            let state = state.lock().unwrap();
+            match state.chain.offline.authorizations.get(&txid) {
+                Some(authorization) => {
+                    return_json(serde_json::to_value(authorization).unwrap())
+                }
+                None => Err(HTTPResponseError::ResourceNotFound(Some(
+                    "The deposit was not authorized yet".to_string(),
+                ))),
+            }
+        }
+        Message::GetNetworkKeys => {
+            let keys = state.lock().unwrap().chain.offline.network_keys.clone();
+            return_json(serde_json::to_value(keys).unwrap())
+        }
         Message::NewNode(new_node_message) => {
             process_new_node(new_node_message, state)
         }
@@ -134,6 +193,14 @@ pub fn messages(data: &POSTData, state: Arc<Mutex<NodeState>>) -> HTTPResult {
             process_new_transaction(transaction, None, state)
         }
     }
+}
+
+/// Sends the message to every connected node in the background
+fn relay(state: Arc<Mutex<NodeState>>, message: Message) {
+    thread::spawn(move || {
+        let connected = state.lock().unwrap().connected_nodes.clone();
+        send_message(&message, &connected, None);
+    });
 }
 
 pub fn resolve_endpoint(

@@ -473,7 +473,8 @@ impl Wallet {
         if number_of_iterations == -1 {
             println!("number_of_iterations is {number_of_iterations}");
         }
-        if position == MAX_ITERATIONS_NON_EXACT_COIN_SELECTION
+        // position doubles at every level, so it must be compared with >=
+        if position >= MAX_ITERATIONS_NON_EXACT_COIN_SELECTION
             || number_of_iterations == 0
             || slice.is_empty()
         {

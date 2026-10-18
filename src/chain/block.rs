@@ -6,6 +6,7 @@ use super::utils::BLOCK_REWARD;
 use super::Chain;
 use crate::chain::transaction::Transaction;
 use crate::chain::utxo::{OutPoint, PublicKey, TransactionOutput};
+use crate::offline::resync::OfflineBlockData;
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,6 +20,9 @@ pub struct Block {
     merkle_root: [u8; 32],
     nonce: u64,
     miner_key: Vec<u8>,
+    /// CVRs, deposit authorizations and resynchronizations of offline wallets
+    #[serde(default)]
+    offline: OfflineBlockData,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -82,6 +86,25 @@ impl Block {
             .filter(|c| *c == b'0')
             .count()
             == difficulty as usize
+    }
+
+    pub fn offline_data(&self) -> &OfflineBlockData {
+        &self.offline
+    }
+
+    /// Sets the offline data of a block that wasn't mined yet (the hash changes)
+    pub fn set_offline_data(&mut self, offline: OfflineBlockData) {
+        self.offline = offline;
+        self.hash = self.calculate_hash();
+    }
+
+    fn offline_hash(&self) -> String {
+        if self.offline.is_empty() {
+            return String::new();
+        }
+        let serialized = serde_json::to_vec(&self.offline)
+            .expect("Couldn't serialize the block's offline data");
+        hex::encode(openssl::sha::sha256(&serialized))
     }
 
     pub fn is_genesis(&self) -> bool {
@@ -155,6 +178,11 @@ impl Block {
     /// Uses the stored merkle root, so mining doesn't rebuild the tree on every nonce.
     /// `Chain::validate_block` checks the root matches the transactions.
     pub fn calculate_hash(&self) -> String {
+        self.calculate_hash_with(&self.offline_hash())
+    }
+
+    /// `offline_hash` is computed once by the miner instead of on every nonce
+    fn calculate_hash_with(&self, offline_hash: &str) -> String {
         let merkle_root = self.merkle_root;
 
         let serialized = serde_json::to_string(&(
@@ -174,7 +202,9 @@ impl Block {
             (
                 "::END_NONCE::BEGIN_MINER::",
                 hex::encode(&self.miner_key),
-                "::END_MINER::END",
+                "::END_MINER::BEGIN_OFFLINE::",
+                offline_hash,
+                "::END_OFFLINE::END",
             ),
         ))
         .expect("Coudn't serialize the block to create the hash");
@@ -217,6 +247,7 @@ impl Block {
             merkle_root,
             nonce: 0, // temporary so that we can calculate hash
             miner_key,
+            offline: OfflineBlockData::default(),
         };
 
         block.hash = block.calculate_hash();
@@ -242,6 +273,7 @@ impl Block {
             merkle_root,
             nonce: 0,
             miner_key: Vec::new(),
+            offline: OfflineBlockData::default(),
         }
     }
 
@@ -260,13 +292,14 @@ impl Block {
     ) -> Option<Self> {
         const CHECK_EVERY: u64 = 4096;
 
-        self.hash = self.calculate_hash();
+        let offline_hash = self.offline_hash();
+        self.hash = self.calculate_hash_with(&offline_hash);
         while !self.meets_difficulty(difficulty) {
             self.nonce += 1;
             if self.nonce.is_multiple_of(CHECK_EVERY) && should_stop() {
                 return None;
             }
-            self.hash = self.calculate_hash();
+            self.hash = self.calculate_hash_with(&offline_hash);
         }
 
         Some(self)
@@ -280,6 +313,8 @@ impl Block {
         miner: &PublicKey,
     ) -> Block {
         let mut utxos = chain.utxos.clone();
+        let mut offline = chain.offline.clone();
+        let height = chain.get_last_index() + 1;
         let mut fees: u64 = 0;
         let mut selected = Vec::new();
         let mut spent: HashSet<OutPoint> = HashSet::new();
@@ -292,15 +327,17 @@ impl Block {
             {
                 continue;
             }
-            if let Ok(fee) = chain.validate_transaction_with(transaction, &utxos) {
+            if let Ok(fee) =
+                chain.validate_transaction_in(transaction, &utxos, &offline)
+            {
                 spent.extend(transaction.inputs.iter().map(|input| input.prev));
+                offline.apply_transaction(transaction, height);
                 utxos.apply(transaction);
                 fees = fees.saturating_add(fee);
                 selected.push(transaction.clone());
             }
         }
 
-        let height = chain.get_last_index() + 1;
         let coinbase = Transaction::coinbase(
             height,
             vec![TransactionOutput::new(
@@ -338,6 +375,7 @@ impl Block {
             merkle_root,
             nonce: 0, // temporary so that we can calculate hash
             miner_key: Vec::new(),
+            offline: OfflineBlockData::default(),
         };
 
         block.hash = block.calculate_hash();
