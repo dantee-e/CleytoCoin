@@ -68,9 +68,10 @@ pub fn notify_new_transaction(
         source,
     );
 
-    let asking = nodes_asking_for(answers, |get_data| {
-        matches!(get_data, GetDataMessage::Transaction(h) if *h == header)
-    });
+    let asking = nodes_asking_for(
+        answers,
+        |get_data| matches!(get_data, GetDataMessage::Transaction(h) if *h == header),
+    );
     send_message(&Message::Transaction(transaction.clone()), &asking, None)
         .into_iter()
         .map(|(_, result)| result.map(|_| ()))
@@ -91,9 +92,10 @@ pub fn notify_new_block(
         source,
     );
 
-    let asking = nodes_asking_for(answers, |get_data| {
-        matches!(get_data, GetDataMessage::Block(h) if *h == header)
-    });
+    let asking = nodes_asking_for(
+        answers,
+        |get_data| matches!(get_data, GetDataMessage::Block(h) if *h == header),
+    );
     send_message(&Message::Block(block.clone()), &asking, None)
         .into_iter()
         .map(|(_, result)| result.map(|_| ()))

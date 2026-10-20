@@ -12,7 +12,9 @@ use cleyto_coin::chain::Chain;
 use cleyto_coin::dtss::testing::{run_dkg_with, threshold_sign};
 use cleyto_coin::dtss::verifying_key_bytes;
 use cleyto_coin::error_handling::{CleytonError, TransactionError};
-use cleyto_coin::offline::authorization::{DepositAuthorization, NetworkKeyRecord};
+use cleyto_coin::offline::authorization::{
+    DepositAuthorization, NetworkKeyRecord,
+};
 use cleyto_coin::offline::local_chain::LocalEntry;
 use cleyto_coin::offline::protocol::PaymentResult;
 use cleyto_coin::offline::resync::OfflineBlockData;
@@ -28,8 +30,13 @@ struct Network {
 }
 
 impl Network {
-    fn mine(&mut self, transactions: &[Transaction], offline: OfflineBlockData) -> Block {
-        let miner = self.miners[self.chain.blocks.len() % self.miners.len()].clone();
+    fn mine(
+        &mut self,
+        transactions: &[Transaction],
+        offline: OfflineBlockData,
+    ) -> Block {
+        let miner =
+            self.miners[self.chain.blocks.len() % self.miners.len()].clone();
         let mut block = Block::candidate(&self.chain, transactions, &miner);
         assert_eq!(
             block.transactions().len(),
@@ -61,7 +68,8 @@ impl Network {
             .iter()
             .take(car_threshold(self.shares.len()) as usize)
             .collect();
-        authorization.signature = threshold_sign(&signers, &authorization.message()).unwrap();
+        authorization.signature =
+            threshold_sign(&signers, &authorization.message()).unwrap();
         authorization
     }
 
@@ -70,13 +78,19 @@ impl Network {
     }
 
     fn frozen_of(&self, key: &PublicKey) -> usize {
-        self.chain.offline.frozen.values().filter(|owner| *owner == key).count()
+        self.chain
+            .offline
+            .frozen
+            .values()
+            .filter(|owner| *owner == key)
+            .count()
     }
 }
 
 /// Chain where `user` has 1000, three miners mined a block each and published the CVR
 fn network_with_car(user: &Wallet) -> Network {
-    let miners: Vec<PublicKey> = (0..3).map(|_| Wallet::new().0.to_public_key()).collect();
+    let miners: Vec<PublicKey> =
+        (0..3).map(|_| Wallet::new().0.to_public_key()).collect();
     let chain = Chain::with_difficulty(
         vec![TransactionOutput::new(1000, user)],
         TEST_DIFFICULTY,
@@ -141,7 +155,8 @@ fn deposit(
     );
 
     wallet.trust_network_keys(network.chain.offline.network_keys.clone());
-    let on_chain = network.chain.offline.authorizations[&deposit.txid()].clone();
+    let on_chain =
+        network.chain.offline.authorizations[&deposit.txid()].clone();
     wallet.import_deposit(deposit.clone(), on_chain).unwrap();
     deposit
 }
@@ -264,18 +279,18 @@ fn offline_payment_and_resynchronization() {
     assert_eq!(network.balance(&alice_online.to_public_key()), 350);
 
     // Everything the user deposited is accounted for
-    assert_eq!(
-        network.balance(&user.0.to_public_key()) + 250 + 350,
-        1000
-    );
+    assert_eq!(network.balance(&user.0.to_public_key()) + 250 + 350, 1000);
 }
 
 #[test]
 fn coins_received_offline_can_be_spent_offline_again() {
     let user = Wallet::new();
     let mut network = network_with_car(&user.0);
-    let (mut alice, mut bob, mut carol) =
-        (OfflineWallet::new(), OfflineWallet::new(), OfflineWallet::new());
+    let (mut alice, mut bob, mut carol) = (
+        OfflineWallet::new(),
+        OfflineWallet::new(),
+        OfflineWallet::new(),
+    );
     let keys = network.chain.offline.network_keys.clone();
     bob.trust_network_keys(keys.clone());
     carol.trust_network_keys(keys);
@@ -289,7 +304,10 @@ fn coins_received_offline_can_be_spent_offline_again() {
     let response = carol.receive(bob.pay(&request).unwrap()).unwrap();
     assert!(response.is_success());
     bob.finish_payment(response).unwrap();
-    assert_eq!((alice.balance(), bob.balance(), carol.balance()), (0, 300, 200));
+    assert_eq!(
+        (alice.balance(), bob.balance(), carol.balance()),
+        (0, 300, 200)
+    );
 
     // Carol resynchronizes before anyone else: both payments are settled
     let record = carol.resync_record().unwrap();
@@ -318,7 +336,9 @@ fn tampered_local_chain_is_detected() {
 
     // The ANC is outside the TEE: inflating the deposit in it is caught by the TEE itself...
     let honest = alice.anc.clone();
-    if let LocalEntry::Deposit { authorization, .. } = &mut alice.anc.blocks[0].entry {
+    if let LocalEntry::Deposit { authorization, .. } =
+        &mut alice.anc.blocks[0].entry
+    {
         authorization.coin.output.value = 6000;
     }
     assert!(alice.pay(&bob.request_payment(100)).is_err());
@@ -379,7 +399,8 @@ fn cloned_tee_double_spend_is_caught_on_resync() {
     carol.trust_network_keys(keys);
     deposit(&mut network, &user, &mut alice, 600);
 
-    let dir = std::env::temp_dir().join(format!("cleyto_clone_{}", rand::random::<u64>()));
+    let dir = std::env::temp_dir()
+        .join(format!("cleyto_clone_{}", rand::random::<u64>()));
     alice.save(&dir).unwrap();
     let mut alice_clone = OfflineWallet::load(&dir).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -389,7 +410,10 @@ fn cloned_tee_double_spend_is_caught_on_resync() {
     assert!(response.is_success());
     let request = carol.request_payment(600);
     let response = carol.receive(alice_clone.pay(&request).unwrap()).unwrap();
-    assert!(response.is_success(), "offline, the double spend can't be seen");
+    assert!(
+        response.is_success(),
+        "offline, the double spend can't be seen"
+    );
 
     for wallet in [&mut bob, &mut carol] {
         let record = wallet.resync_record().unwrap();

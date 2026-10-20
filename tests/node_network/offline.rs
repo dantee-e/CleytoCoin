@@ -11,8 +11,8 @@ use cleyto_coin::chain::Chain;
 use cleyto_coin::node::NodeState;
 use cleyto_coin::offline::wallet::OfflineWallet;
 use cleyto_coin::{
-    fetch_deposit_authorization, fetch_network_keys, fetch_utxos, send_transaction_to,
-    submit_resync,
+    fetch_deposit_authorization, fetch_network_keys, fetch_utxos,
+    send_transaction_to, submit_resync,
 };
 use serial_test::serial;
 
@@ -64,7 +64,8 @@ fn deposit_authorized_by_the_network_and_resynchronized() {
     wait_for("the CVR to be published", Duration::from_secs(90), || {
         nodes.iter().all(|node| {
             let node = node.lock().unwrap();
-            !node.chain().offline.network_keys.is_empty() && node.holds_car_share()
+            !node.chain().offline.network_keys.is_empty()
+                && node.holds_car_share()
         })
     });
     let keys = runtime.block_on(fetch_network_keys(NODE_URL)).unwrap();
@@ -85,12 +86,16 @@ fn deposit_authorized_by_the_network_and_resynchronized() {
         .unwrap();
 
     // After B confirmations, the coordinator gathers t signature shares
-    wait_for("the deposit to be authorized", Duration::from_secs(90), || {
-        runtime
-            .block_on(fetch_deposit_authorization(NODE_URL, deposit.txid()))
-            .unwrap()
-            .is_some()
-    });
+    wait_for(
+        "the deposit to be authorized",
+        Duration::from_secs(90),
+        || {
+            runtime
+                .block_on(fetch_deposit_authorization(NODE_URL, deposit.txid()))
+                .unwrap()
+                .is_some()
+        },
+    );
     let authorization = runtime
         .block_on(fetch_deposit_authorization(NODE_URL, deposit.txid()))
         .unwrap()
@@ -111,11 +116,16 @@ fn deposit_authorized_by_the_network_and_resynchronized() {
     runtime
         .block_on(submit_resync("http://127.0.0.1:9612", record))
         .unwrap();
-    wait_for("the resynchronization to be mined", Duration::from_secs(60), || {
-        nodes.iter().all(|node| {
-            balance(node, &bob.ovk()) == 250 && frozen_of(node, &bob.ovk()) == 0
-        })
-    });
+    wait_for(
+        "the resynchronization to be mined",
+        Duration::from_secs(60),
+        || {
+            nodes.iter().all(|node| {
+                balance(node, &bob.ovk()) == 250
+                    && frozen_of(node, &bob.ovk()) == 0
+            })
+        },
+    );
     // Alice's change waits for her own resynchronization
     assert_eq!(frozen_of(&nodes[0], &alice.ovk()), 1);
 
@@ -125,7 +135,9 @@ fn deposit_authorized_by_the_network_and_resynchronized() {
     runtime
         .block_on(send_transaction_to(NODE_URL, withdrawal))
         .unwrap();
-    wait_for("the withdrawal to be mined", Duration::from_secs(60), || {
-        balance(&nodes[1], &bob_online.to_public_key()) == 250
-    });
+    wait_for(
+        "the withdrawal to be mined",
+        Duration::from_secs(60),
+        || balance(&nodes[1], &bob_online.to_public_key()) == 250,
+    );
 }

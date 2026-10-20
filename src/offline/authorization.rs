@@ -32,7 +32,12 @@ pub struct DepositAuthorization {
 }
 
 impl DepositAuthorization {
-    pub fn unsigned(deposit_txid: Txid, ovk: PublicKey, coin: UTXO, epoch: u64) -> Self {
+    pub fn unsigned(
+        deposit_txid: Txid,
+        ovk: PublicKey,
+        coin: UTXO,
+        epoch: u64,
+    ) -> Self {
         Self {
             deposit_txid,
             ovk,
@@ -60,7 +65,11 @@ impl DepositAuthorization {
         keys.iter()
             .find(|key| key.epoch == self.epoch)
             .is_some_and(|key| {
-                dtss::verify(&key.verifying_key, &self.message(), &self.signature)
+                dtss::verify(
+                    &key.verifying_key,
+                    &self.message(),
+                    &self.signature,
+                )
             })
             && self.coin.outpoint.txid == self.deposit_txid
             && self.coin.output.owner == self.ovk

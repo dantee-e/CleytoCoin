@@ -27,7 +27,10 @@ pub enum LocalEntry {
         nonce: [u8; 32],
     },
     /// The receiver's answer (M_sucesso or M_erro) to a payment sent
-    SentResult { txid: Txid, response: PaymentResponse },
+    SentResult {
+        txid: Txid,
+        response: PaymentResponse,
+    },
     /// A payment received, accepted or not. The offer carries the sender's local chain.
     Received {
         offer: Box<PaymentOffer>,
@@ -50,7 +53,11 @@ pub struct LocalBlock {
 }
 
 impl LocalBlock {
-    pub fn hash_of(index: u64, previous_hash: &[u8; 32], entry: &LocalEntry) -> [u8; 32] {
+    pub fn hash_of(
+        index: u64,
+        previous_hash: &[u8; 32],
+        entry: &LocalEntry,
+    ) -> [u8; 32] {
         let serialized = serde_json::to_vec(&(index, previous_hash, entry))
             .expect("Local block serialization can't fail");
         sha256(&serialized)
@@ -84,7 +91,10 @@ impl LocalChain {
                 return Err(format!("Block {i} has index {}", block.index));
             }
             if block.previous_hash != previous {
-                return Err(format!("Block {} doesn't point to the previous one", block.index));
+                return Err(format!(
+                    "Block {} doesn't point to the previous one",
+                    block.index
+                ));
             }
             let hash = block.hash();
             if !ovk.verify(&hash, &block.signature).unwrap_or(false) {
@@ -135,7 +145,11 @@ impl OfflineLedger {
         self.available.values().map(|u| u.output.value).sum()
     }
 
-    fn add_outputs_owned_by(&mut self, transaction: &Transaction, ovk: &PublicKey) {
+    fn add_outputs_owned_by(
+        &mut self,
+        transaction: &Transaction,
+        ovk: &PublicKey,
+    ) {
         for utxo in transaction.new_utxos() {
             if &utxo.output.owner == ovk {
                 self.available.insert(utxo.outpoint, utxo);
@@ -156,20 +170,27 @@ impl OfflineLedger {
             } => {
                 let txid = deposit.txid();
                 if !authorization.verify(network_keys) {
-                    return Err("Deposit without a valid network authorization".into());
+                    return Err(
+                        "Deposit without a valid network authorization".into(),
+                    );
                 }
                 if authorization.deposit_txid != txid
-                    || deposit.deposited_utxo().as_ref() != Some(&authorization.coin)
+                    || deposit.deposited_utxo().as_ref()
+                        != Some(&authorization.coin)
                     || &authorization.ovk != ovk
                 {
-                    return Err("Authorization doesn't match the deposit".into());
+                    return Err(
+                        "Authorization doesn't match the deposit".into()
+                    );
                 }
                 if self.deposits.contains(&txid) {
                     return Err("Deposit imported twice".into());
                 }
                 self.deposits.push(txid);
-                self.available
-                    .insert(authorization.coin.outpoint, authorization.coin.clone());
+                self.available.insert(
+                    authorization.coin.outpoint,
+                    authorization.coin.clone(),
+                );
             }
             LocalEntry::Sent {
                 transaction,
@@ -188,8 +209,10 @@ impl OfflineLedger {
                         }
                     }
                 }
-                self.pending
-                    .insert(transaction.txid(), (transaction.clone(), receiver.clone(), spent));
+                self.pending.insert(
+                    transaction.txid(),
+                    (transaction.clone(), receiver.clone(), spent),
+                );
             }
             LocalEntry::SentResult { txid, response } => {
                 let (transaction, receiver, spent) = self
@@ -197,10 +220,14 @@ impl OfflineLedger {
                     .remove(txid)
                     .ok_or("Answer to a payment that was never sent")?;
                 if response.txid != *txid || !response.verify(&receiver) {
-                    return Err("Answer not signed by the payment's receiver".into());
+                    return Err(
+                        "Answer not signed by the payment's receiver".into()
+                    );
                 }
                 match response.result {
-                    PaymentResult::Success => self.add_outputs_owned_by(&transaction, ovk),
+                    PaymentResult::Success => {
+                        self.add_outputs_owned_by(&transaction, ovk)
+                    }
                     PaymentResult::Error(_) => {
                         for utxo in spent {
                             self.available.insert(utxo.outpoint, utxo);

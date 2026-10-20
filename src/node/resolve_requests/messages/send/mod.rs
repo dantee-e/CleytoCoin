@@ -49,9 +49,8 @@ pub async fn post(
     body: &str,
 ) -> CleytoResult<String> {
     timeout(SEND_MESSAGE_TIMEOUT, async {
-        let mut stream = TcpStream::connect(address)
-            .await
-            .map_err(send_error)?;
+        let mut stream =
+            TcpStream::connect(address).await.map_err(send_error)?;
 
         // The node only understands HTTP, and expects the content-length
         // header in lowercase

@@ -12,8 +12,9 @@ use crate::chain::utxo::PublicKey;
 use crate::chain::wallet::WalletPK;
 
 static VENDOR_KEY: Lazy<WalletPK> = Lazy::new(|| {
-    let key: PKey<Private> = PKey::private_key_from_pem(include_bytes!("vendor_key.pem"))
-        .expect("Invalid vendor key");
+    let key: PKey<Private> =
+        PKey::private_key_from_pem(include_bytes!("vendor_key.pem"))
+            .expect("Invalid vendor key");
     WalletPK::from(key)
 });
 

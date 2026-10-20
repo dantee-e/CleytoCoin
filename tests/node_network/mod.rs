@@ -16,7 +16,6 @@ use cleyto_coin::{
 };
 use serial_test::serial;
 
-
 pub mod offline;
 
 pub const DISCOVERY_PORT: u16 = 9600;
@@ -58,7 +57,9 @@ impl Network {
             port,
             mine,
             min_block_interval: Duration::from_millis(200),
-            discovery: Some(format!("127.0.0.1:{discovery_port}").parse().unwrap()),
+            discovery: Some(
+                format!("127.0.0.1:{discovery_port}").parse().unwrap(),
+            ),
             ..RunOptions::default()
         };
         let (name, state) =
@@ -94,9 +95,20 @@ fn nodes_find_each_other_and_share_blocks_and_transactions() {
     );
 
     let mut network = Network::start(DISCOVERY_PORT);
-    let miner = network.add_node("net_miner", 9601, genesis.clone(), true, DISCOVERY_PORT);
-    let follower =
-        network.add_node("net_follower", 9602, genesis.clone(), false, DISCOVERY_PORT);
+    let miner = network.add_node(
+        "net_miner",
+        9601,
+        genesis.clone(),
+        true,
+        DISCOVERY_PORT,
+    );
+    let follower = network.add_node(
+        "net_follower",
+        9602,
+        genesis.clone(),
+        false,
+        DISCOVERY_PORT,
+    );
 
     // They find each other through the discovery server
     wait_for("nodes to connect", Duration::from_secs(10), || {
@@ -105,9 +117,11 @@ fn nodes_find_each_other_and_share_blocks_and_transactions() {
     });
 
     // Blocks mined by one reach the other
-    wait_for("follower to get mined blocks", Duration::from_secs(20), || {
-        height(&follower) >= 3
-    });
+    wait_for(
+        "follower to get mined blocks",
+        Duration::from_secs(20),
+        || height(&follower) >= 3,
+    );
 
     // A transaction sent to the follower reaches the miner and gets mined
     let transaction = spend_all(
@@ -143,7 +157,8 @@ fn nodes_find_each_other_and_share_blocks_and_transactions() {
     );
 
     // A node joining later adopts the longest chain
-    let late = network.add_node("net_late", 9603, genesis, false, DISCOVERY_PORT);
+    let late =
+        network.add_node("net_late", 9603, genesis, false, DISCOVERY_PORT);
     wait_for("late node to sync", Duration::from_secs(15), || {
         height(&late) >= height(&follower) - 1 && height(&late) > 3
     });

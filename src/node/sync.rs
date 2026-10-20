@@ -35,7 +35,8 @@ pub fn sync_chain(state: &Arc<Mutex<NodeState>>) -> bool {
     let best = send_message(&Message::GetChain, &connected_nodes, None)
         .into_iter()
         .filter_map(|(_, answer)| {
-            let blocks: Vec<Block> = serde_json::from_str(&answer.ok()?).ok()?;
+            let blocks: Vec<Block> =
+                serde_json::from_str(&answer.ok()?).ok()?;
             // Never trust what a node sends back: the whole chain is validated
             let chain = Chain::from_blocks(blocks, difficulty).ok()?;
             (chain.genesis().to_header() == genesis).then_some(chain)

@@ -13,10 +13,10 @@ use super::methods::{
     Content, GETData, HTTPRequest, HTTPResponse, ImageType, Method, POSTData,
 };
 use crate::chain::transaction::Transaction;
+use crate::node::dtss;
 use crate::node::resolve_requests::messages::process::{
     process_new_node, process_new_transaction,
 };
-use crate::node::dtss;
 use crate::node::resolve_requests::messages::send::send_message;
 use crate::node::NodeState;
 
@@ -78,9 +78,12 @@ pub fn submit_transaction(
         .body
         .clone()
         .ok_or(HTTPResponseError::InvalidBody(None))?;
-    let transaction: Transaction = serde_json::from_str(&body).map_err(|e| {
-        HTTPResponseError::InvalidBody(Some(format!("Invalid transaction: {e}")))
-    })?;
+    let transaction: Transaction =
+        serde_json::from_str(&body).map_err(|e| {
+            HTTPResponseError::InvalidBody(Some(format!(
+                "Invalid transaction: {e}"
+            )))
+        })?;
     process_new_transaction(transaction, None, state)
 }
 
@@ -121,7 +124,10 @@ pub fn messages(data: &POSTData, state: Arc<Mutex<NodeState>>) -> HTTPResult {
             }
         }
         Message::NetworkKey(record) => {
-            let added = state.lock().unwrap().add_pending_network_key(record.clone());
+            let added = state
+                .lock()
+                .unwrap()
+                .add_pending_network_key(record.clone());
             if added {
                 relay(state, Message::NetworkKey(record));
             }
@@ -142,7 +148,9 @@ pub fn messages(data: &POSTData, state: Arc<Mutex<NodeState>>) -> HTTPResult {
                 .lock()
                 .unwrap()
                 .add_pending_resync(record.clone())
-                .map_err(|e| HTTPResponseError::BadRequest(Some(e.to_string())))?;
+                .map_err(|e| {
+                    HTTPResponseError::BadRequest(Some(e.to_string()))
+                })?;
             if added {
                 relay(state, Message::Resync(record));
             }

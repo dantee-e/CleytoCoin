@@ -14,9 +14,13 @@ use serde::{Deserialize, Serialize};
 use super::attestation::TeeAttestation;
 use super::authorization::{DepositAuthorization, NetworkKeyRecord};
 use super::local_chain::{LocalBlock, LocalChain, LocalEntry, OfflineLedger};
-use super::protocol::{PaymentOffer, PaymentRequest, PaymentResponse, PaymentResult};
+use super::protocol::{
+    PaymentOffer, PaymentRequest, PaymentResponse, PaymentResult,
+};
 use crate::chain::transaction::Transaction;
-use crate::chain::utxo::{PublicKey, TransactionInput, TransactionOutput, UtxoSet, UTXO};
+use crate::chain::utxo::{
+    PublicKey, TransactionInput, TransactionOutput, UtxoSet, UTXO,
+};
 use crate::chain::wallet::{Wallet, WalletPK};
 use crate::error_handling::{CleytoResult, CleytonError};
 
@@ -28,11 +32,16 @@ mod pem_key {
     use super::*;
     use serde::{Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer>(key: &WalletPK, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(
+        key: &WalletPK,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
         s.serialize_bytes(&key.to_pem())
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<WalletPK, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<WalletPK, D::Error> {
         let pem = Vec::<u8>::deserialize(d)?;
         PKey::private_key_from_pem(&pem)
             .map(WalletPK::from)
@@ -109,7 +118,11 @@ impl Tee {
     /// online network are (assumption 3 of the proposal).
     pub fn trust_network_keys(&mut self, keys: Vec<NetworkKeyRecord>) {
         for key in keys {
-            if !self.network_keys.iter().any(|known| known.epoch == key.epoch) {
+            if !self
+                .network_keys
+                .iter()
+                .any(|known| known.epoch == key.epoch)
+            {
                 self.network_keys.push(key);
             }
         }
@@ -200,7 +213,8 @@ impl Tee {
         }
 
         // Biggest coins first
-        let mut coins: Vec<UTXO> = self.ledger.available.values().cloned().collect();
+        let mut coins: Vec<UTXO> =
+            self.ledger.available.values().cloned().collect();
         coins.sort_by_key(|coin| std::cmp::Reverse(coin.output.value));
         let mut selected = Vec::new();
         let mut total = 0;
@@ -221,18 +235,26 @@ impl Tee {
             request.receiver.ovk.clone(),
         )];
         if total > request.amount {
-            outputs.push(TransactionOutput::new(total - request.amount, ovk.clone()));
+            outputs.push(TransactionOutput::new(
+                total - request.amount,
+                ovk.clone(),
+            ));
         }
-        let mut transaction = Transaction::new(TransactionInput::from_utxos(&selected), outputs)?;
+        let mut transaction =
+            Transaction::new(TransactionInput::from_utxos(&selected), outputs)?;
         transaction.offline = true;
-        self.osk
-            .sign_all_owned_inputs_in_transaction(&mut transaction, &selected)?;
+        self.osk.sign_all_owned_inputs_in_transaction(
+            &mut transaction,
+            &selected,
+        )?;
 
         let authorizations = anc
             .blocks
             .iter()
             .filter_map(|block| match &block.entry {
-                LocalEntry::Deposit { authorization, .. } => Some(authorization.clone()),
+                LocalEntry::Deposit { authorization, .. } => {
+                    Some(authorization.clone())
+                }
                 _ => None,
             })
             .collect();
@@ -278,7 +300,9 @@ impl Tee {
 
         // The counter must match the chain, and be signed together with our nonce
         if offer.theta != offer.sender_chain.theta() {
-            return Err("θ doesn't match the number of blocks of the chain".into());
+            return Err(
+                "θ doesn't match the number of blocks of the chain".into()
+            );
         }
         if !sender
             .verify(
@@ -304,7 +328,11 @@ impl Tee {
             } if *transaction == offer.transaction
                 && *receiver == self.ovk()
                 && *nonce == offer.nonce => {}
-            _ => return Err("The sender's chain doesn't end with this payment".into()),
+            _ => {
+                return Err(
+                    "The sender's chain doesn't end with this payment".into()
+                )
+            }
         }
 
         // The coins must have been authorized by the network (CAR) at some point and not
@@ -339,7 +367,9 @@ impl Tee {
             .map(|output| output.value)
             .sum();
         if received < expected_amount {
-            return Err(format!("Pays {received}, {expected_amount} was asked"));
+            return Err(format!(
+                "Pays {received}, {expected_amount} was asked"
+            ));
         }
         Ok(())
     }
@@ -404,7 +434,10 @@ impl Tee {
 
     /// Stops offline use of the current coins, so the network can release them online. The
     /// local chain, ending with this block, is what the wallet submits for resynchronization.
-    pub fn request_resync(&mut self, anc: &LocalChain) -> CleytoResult<LocalBlock> {
+    pub fn request_resync(
+        &mut self,
+        anc: &LocalChain,
+    ) -> CleytoResult<LocalBlock> {
         self.check_anc(anc)?;
         self.append(LocalEntry::ResyncRequested)
     }
@@ -414,7 +447,9 @@ impl Tee {
     pub fn withdraw(&self, to: PublicKey) -> CleytoResult<Transaction> {
         let coins: Vec<UTXO> = self.ledger.released.values().cloned().collect();
         if coins.is_empty() {
-            return Err(offline_error("No coins released by a resynchronization"));
+            return Err(offline_error(
+                "No coins released by a resynchronization",
+            ));
         }
         let total = coins.iter().map(|c| c.output.value).sum();
         let mut transaction = Transaction::new(

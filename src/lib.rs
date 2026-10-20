@@ -20,12 +20,12 @@ use std::{
 use std::{sync::Arc, thread};
 
 pub mod chain;
+mod configs;
 pub mod discovery;
 pub mod dtss;
-pub mod offline;
-mod configs;
 pub mod error_handling;
 pub mod node;
+pub mod offline;
 
 pub use configs::{
     add_name_to_running_servers, new_server_name,
@@ -93,7 +93,8 @@ pub async fn submit_resync(
     node_url: &str,
     record: offline::resync::ResyncRecord,
 ) -> CleytoResult<()> {
-    let (status, text) = post_message(node_url, &Message::Resync(record)).await?;
+    let (status, text) =
+        post_message(node_url, &Message::Resync(record)).await?;
     if status != StatusCode::OK {
         return Err(CleytonError::OfflineError(format!(
             "The node refused the resynchronization: {text}"
@@ -227,9 +228,9 @@ pub async fn send(
 
     // select the coins to spend
     let coins: Vec<UTXO> = match sender_public.get_utxos(amount) {
-            Ok(vec) => vec,
-            Err(_) => return Err(TransactionError::InsufficientFunds)?,
-        };
+        Ok(vec) => vec,
+        Err(_) => return Err(TransactionError::InsufficientFunds)?,
+    };
 
     // Create outputs: the payment, plus the change back to the sender
     let input_sum = UTXO::sum(&coins);
@@ -296,7 +297,10 @@ pub fn run_server_thread(server_name: String) -> String {
 }
 
 /// Same as run_server_thread, but the node starts with the given chain
-pub fn run_server_thread_with_chain(server_name: String, chain: Chain) -> String {
+pub fn run_server_thread_with_chain(
+    server_name: String,
+    chain: Chain,
+) -> String {
     run_server_thread_with_options(server_name, chain, RunOptions::default()).0
 }
 

@@ -3,8 +3,8 @@ use super::wallet::Wallet;
 use crate::error_handling::CleytoResult;
 use openssl::encrypt::Encrypter;
 use openssl::hash::MessageDigest;
-use openssl::rsa::Padding;
 use openssl::pkey::PKey;
+use openssl::rsa::Padding;
 use openssl::sha::sha256;
 use openssl::sign::Verifier;
 use serde::{Deserialize, Serialize};
@@ -16,20 +16,16 @@ use std::{cmp::Ordering, fmt::Display};
 /// DER encoded public key. This is what owns an output, instead of a whole `Wallet`, so that
 /// transactions serialize deterministically and don't carry anyone's UTXO list around.
 #[derive(
-    Clone,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
 pub struct PublicKey(#[serde(with = "serde_bytes")] pub Vec<u8>);
 
 impl PublicKey {
-    pub fn verify(&self, message: &[u8], signature: &[u8]) -> CleytoResult<bool> {
+    pub fn verify(
+        &self,
+        message: &[u8],
+        signature: &[u8],
+    ) -> CleytoResult<bool> {
         let pkey = PKey::public_key_from_der(&self.0)?;
         let mut verifier = Verifier::new(MessageDigest::sha256(), &pkey)?;
         verifier.update(message)?;

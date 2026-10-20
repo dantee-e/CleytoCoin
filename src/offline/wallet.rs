@@ -9,7 +9,9 @@ use super::protocol::{PaymentOffer, PaymentRequest, PaymentResponse};
 use super::resync::ResyncRecord;
 use super::tee::Tee;
 use crate::chain::transaction::Transaction;
-use crate::chain::utxo::{PublicKey, TransactionInput, TransactionOutput, UTXO};
+use crate::chain::utxo::{
+    PublicKey, TransactionInput, TransactionOutput, UTXO,
+};
 use crate::chain::wallet::WalletPK;
 use crate::error_handling::{CleytoResult, TransactionError};
 
@@ -39,7 +41,10 @@ impl OfflineWallet {
     pub fn save(&self, dir: &Path) -> CleytoResult<()> {
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join(SEALED_FILE), self.tee.seal())?;
-        std::fs::write(dir.join(ANC_FILE), serde_json::to_vec_pretty(&self.anc)?)?;
+        std::fs::write(
+            dir.join(ANC_FILE),
+            serde_json::to_vec_pretty(&self.anc)?,
+        )?;
         Ok(())
     }
 
@@ -93,7 +98,8 @@ impl OfflineWallet {
         deposit: Transaction,
         authorization: DepositAuthorization,
     ) -> CleytoResult<()> {
-        let block = self.tee.import_deposit(deposit, authorization, &self.anc)?;
+        let block =
+            self.tee.import_deposit(deposit, authorization, &self.anc)?;
         self.anc.blocks.push(block);
         Ok(())
     }
@@ -104,21 +110,30 @@ impl OfflineWallet {
     }
 
     /// Sender, step 2
-    pub fn pay(&mut self, request: &PaymentRequest) -> CleytoResult<PaymentOffer> {
+    pub fn pay(
+        &mut self,
+        request: &PaymentRequest,
+    ) -> CleytoResult<PaymentOffer> {
         let (block, offer) = self.tee.create_payment(request, &self.anc)?;
         self.anc.blocks.push(block);
         Ok(offer)
     }
 
     /// Receiver, step 4
-    pub fn receive(&mut self, offer: PaymentOffer) -> CleytoResult<PaymentResponse> {
+    pub fn receive(
+        &mut self,
+        offer: PaymentOffer,
+    ) -> CleytoResult<PaymentResponse> {
         let (block, response) = self.tee.accept_payment(offer, &self.anc)?;
         self.anc.blocks.push(block);
         Ok(response)
     }
 
     /// Sender, after the receiver's answer
-    pub fn finish_payment(&mut self, response: PaymentResponse) -> CleytoResult<()> {
+    pub fn finish_payment(
+        &mut self,
+        response: PaymentResponse,
+    ) -> CleytoResult<()> {
         let block = self.tee.finish_payment(response, &self.anc)?;
         self.anc.blocks.push(block);
         Ok(())
@@ -145,4 +160,3 @@ impl Default for OfflineWallet {
         Self::new()
     }
 }
-

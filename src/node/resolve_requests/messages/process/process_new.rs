@@ -64,7 +64,8 @@ pub fn process_new_block(
             // Relayed in the background, so that the sender doesn't wait for the whole network
             let source = source.map(|s| s.to_vec());
             thread::spawn(move || {
-                let connected_nodes = state.lock().unwrap().connected_nodes().clone();
+                let connected_nodes =
+                    state.lock().unwrap().connected_nodes().clone();
                 notify_new_block(&block, &connected_nodes, source.as_deref());
                 sync::after_chain_update(&state);
             });
@@ -79,7 +80,9 @@ pub fn process_new_block(
     Ok(HTTPResponse::OK(None))
 }
 
-pub(crate) fn validation_error_to_http(error: CleytonError) -> HTTPResponseError {
+pub(crate) fn validation_error_to_http(
+    error: CleytonError,
+) -> HTTPResponseError {
     match error {
         CleytonError::TransactionError(e) => match e {
             TransactionError::OpenSSLError(_) => {

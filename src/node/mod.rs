@@ -17,9 +17,9 @@ pub use resolve_requests::messages::{GetDataMessage, Message};
 use crate::chain::block::Block;
 use crate::chain::utxo::PublicKey;
 use crate::chain::{transaction::Transaction, Chain};
+use crate::configs::ConfigPaths;
 use crate::error_handling::CleytoResult;
 use crate::node::identity::NodeIdentity;
-use crate::configs::ConfigPaths;
 use crate::node::logger::Logger;
 use crate::remove_name_from_running_servers;
 use core::panic;
@@ -148,7 +148,9 @@ impl NodeState {
         for block in dropped_blocks {
             let data = block.offline_data();
             let pending = &mut self.pending_offline;
-            pending.network_keys.extend(data.network_keys.iter().cloned());
+            pending
+                .network_keys
+                .extend(data.network_keys.iter().cloned());
             pending
                 .authorizations
                 .extend(data.authorizations.iter().cloned());
@@ -512,7 +514,8 @@ impl Node {
         println!("Running node of name {}", self.name);
 
         if let Some(key_file) = &options.key_file {
-            let pem = fs::read(key_file).expect("Could not read the node's key file");
+            let pem =
+                fs::read(key_file).expect("Could not read the node's key file");
             let key = openssl::pkey::PKey::private_key_from_pem(&pem)
                 .expect("Invalid node key (it must be a PEM without password)");
             self.state

@@ -65,7 +65,8 @@ fn handle(mut stream: TcpStream, registry: &mut Registry) {
             match node {
                 Some(node) => {
                     registry.register(node);
-                    let nodes = serde_json::to_string(&registry.alive()).unwrap();
+                    let nodes =
+                        serde_json::to_string(&registry.alive()).unwrap();
                     respond(&mut stream, "200 OK", &nodes)
                 }
                 None => respond(&mut stream, "400 Bad Request", "{}"),
@@ -81,7 +82,10 @@ fn handle(mut stream: TcpStream, registry: &mut Registry) {
 
 /// Runs the discovery server on `port` until `stop` is set. Requests are tiny, so they are
 /// answered one at a time.
-pub fn run_discovery_server(port: u16, stop: Arc<AtomicBool>) -> CleytoResult<()> {
+pub fn run_discovery_server(
+    port: u16,
+    stop: Arc<AtomicBool>,
+) -> CleytoResult<()> {
     let listener = TcpListener::bind(format!("127.0.0.1:{port}"))?;
     listener.set_nonblocking(true)?;
     let mut registry = Registry::default();
@@ -105,7 +109,9 @@ pub fn run_discovery_server_thread(port: u16) -> Arc<AtomicBool> {
     thread::spawn(move || run_discovery_server(port, stop_clone));
     // Gives it time to bind before nodes try to register
     let deadline = Instant::now() + Duration::from_secs(2);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() && Instant::now() < deadline {
+    while TcpStream::connect(("127.0.0.1", port)).is_err()
+        && Instant::now() < deadline
+    {
         thread::sleep(Duration::from_millis(10));
     }
     stop
@@ -117,6 +123,7 @@ pub fn register(
     node: &ConnectedNodeInfo,
 ) -> CleytoResult<Vec<ConnectedNodeInfo>> {
     let body = serde_json::to_string(node)?;
-    let response = async_std::task::block_on(post(discovery, "/register", &body))?;
+    let response =
+        async_std::task::block_on(post(discovery, "/register", &body))?;
     Ok(serde_json::from_str(&response)?)
 }

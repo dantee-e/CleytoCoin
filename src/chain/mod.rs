@@ -115,7 +115,8 @@ impl Chain {
         if !block.meets_difficulty(self.difficulty) {
             Err(BlockError::InsufficientProofOfWork)?
         }
-        if Block::calculate_merkle_root(block.transactions()) != block.merkle_root()
+        if Block::calculate_merkle_root(block.transactions())
+            != block.merkle_root()
         {
             Err(BlockError::WrongMerkleRoot)?
         }
@@ -140,9 +141,9 @@ impl Chain {
             let fee = self
                 .validate_transaction_in(transaction, &utxos, &offline)
                 .map_err(|e| match e {
-                    crate::error_handling::CleytonError::TransactionError(e) => {
-                        BlockError::InvalidTransaction(index + 1, e).into()
-                    }
+                    crate::error_handling::CleytonError::TransactionError(
+                        e,
+                    ) => BlockError::InvalidTransaction(index + 1, e).into(),
                     e => e,
                 })?;
             offline.apply_transaction(transaction, block.height());

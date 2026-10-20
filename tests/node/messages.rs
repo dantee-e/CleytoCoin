@@ -30,7 +30,8 @@ fn post_message(
 
 /// A node whose genesis gives 1000 to `sender`, and the next block for that
 /// node, mined by `miner`: `sender` pays 600 to `receiver` and keeps 400 as change
-fn node_and_next_block() -> (Arc<Mutex<NodeState>>, Block, Wallet, Wallet, Wallet) {
+fn node_and_next_block(
+) -> (Arc<Mutex<NodeState>>, Block, Wallet, Wallet, Wallet) {
     let sender = Wallet::new();
     let (receiver, _) = Wallet::new();
     let (miner, _) = Wallet::new();
@@ -135,7 +136,8 @@ fn check_block_asks_for_unknown_blocks() {
     let (state, block, _, _, _) = node_and_next_block();
 
     // Unknown: the node answers asking for the block
-    let response = post_message(&Message::CheckBlock(block.to_header()), &state);
+    let response =
+        post_message(&Message::CheckBlock(block.to_header()), &state);
     assert_eq!(response.status(), 200);
     let answer: Message = serde_json::from_str(response.body()).unwrap();
     assert!(matches!(
@@ -145,7 +147,8 @@ fn check_block_asks_for_unknown_blocks() {
 
     // Known: nothing to ask for
     post_message(&Message::Block(block.clone()), &state);
-    let response = post_message(&Message::CheckBlock(block.to_header()), &state);
+    let response =
+        post_message(&Message::CheckBlock(block.to_header()), &state);
     assert_eq!(response.status(), 200);
     assert!(serde_json::from_str::<Message>(response.body()).is_err());
 }

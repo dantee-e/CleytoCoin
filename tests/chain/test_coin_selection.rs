@@ -44,16 +44,24 @@ fn test_get_utxo_wallet() {
             "selection doesn't cover {amount}"
         );
         assert!(selected.iter().all(|u| available.contains(u)));
-        let mut outpoints: Vec<_> = selected.iter().map(|u| u.outpoint).collect();
+        let mut outpoints: Vec<_> =
+            selected.iter().map(|u| u.outpoint).collect();
         outpoints.sort();
         outpoints.dedup();
-        assert_eq!(outpoints.len(), selected.len(), "a coin was selected twice");
+        assert_eq!(
+            outpoints.len(),
+            selected.len(),
+            "a coin was selected twice"
+        );
     }
 
     wallet1.add_utxos(utxos.clone());
 
     // exact match
-    assert_eq!(wallet1.get_utxos(50000).unwrap(), vec![coin(0, 50000, &wallet1)]);
+    assert_eq!(
+        wallet1.get_utxos(50000).unwrap(),
+        vec![coin(0, 50000, &wallet1)]
+    );
 
     // more than the whole balance
     assert!(wallet1.get_utxos(100000000).is_err());

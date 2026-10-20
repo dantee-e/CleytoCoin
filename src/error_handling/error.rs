@@ -27,8 +27,12 @@ impl std::fmt::Display for CleytonError {
             CleytonError::TransactionError(e) => write!(f, "{e}"),
             CleytonError::BlockError(e) => write!(f, "{e}"),
             CleytonError::DtssError(e) => write!(f, "DTSS error: {e}"),
-            CleytonError::OfflineError(e) => write!(f, "Offline wallet error: {e}"),
-            CleytonError::SendMessageError(e) => write!(f, "Error sending message: {e}"),
+            CleytonError::OfflineError(e) => {
+                write!(f, "Offline wallet error: {e}")
+            }
+            CleytonError::SendMessageError(e) => {
+                write!(f, "Error sending message: {e}")
+            }
             e => write!(f, "{e:?}"),
         }
     }

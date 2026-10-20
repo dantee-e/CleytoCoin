@@ -56,7 +56,10 @@ fn test_transaction_info_creation() {
     println!("{:?}", transaction_info);
 
     // Starts unsigned, and its new outputs are addressed by its txid
-    assert!(transaction_info.inputs.iter().all(|i| i.signature.is_none()));
+    assert!(transaction_info
+        .inputs
+        .iter()
+        .all(|i| i.signature.is_none()));
     let txid = transaction_info.txid();
     let new_utxos = transaction_info.new_utxos();
     assert_eq!(new_utxos.len(), 2);
@@ -146,7 +149,10 @@ fn reject_signature_from_wrong_owner() {
     let fake_coins: Vec<UTXO> = coins
         .iter()
         .map(|c| {
-            UTXO::new(c.outpoint, TransactionOutput::new(c.output.value, &thief))
+            UTXO::new(
+                c.outpoint,
+                TransactionOutput::new(c.output.value, &thief),
+            )
         })
         .collect();
     thief_pk

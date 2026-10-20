@@ -4,10 +4,10 @@ use crate::chain::utxo::{OutPoint, UTXO};
 use crate::chain::wallet::Wallet;
 use crate::configs::ConfigPaths;
 use crate::error_handling::CleytoResult;
+use openssl::encrypt::Decrypter;
 use openssl::error::ErrorStack;
 use openssl::hash::MessageDigest;
 use openssl::pkey::{PKey, Private};
-use openssl::encrypt::Decrypter;
 use openssl::rsa::Padding;
 use openssl::sign::Signer;
 use openssl::symm::Cipher;
@@ -39,8 +39,9 @@ impl WalletPK {
 
         let mut signer =
             Signer::new(MessageDigest::sha256(), &self.private_key)?;
-        let signature = signer
-            .sign_oneshot_to_vec(&transaction.get_ordered_bytes_for_signing())?;
+        let signature = signer.sign_oneshot_to_vec(
+            &transaction.get_ordered_bytes_for_signing(),
+        )?;
 
         let mut signed = 0;
         for input in transaction
@@ -57,7 +58,8 @@ impl WalletPK {
 
     /// Signature (SHA256 + the key's scheme) over `data`, verifiable with `PublicKey::verify`
     pub fn sign(&self, data: &[u8]) -> Result<Vec<u8>, ErrorStack> {
-        let mut signer = Signer::new(MessageDigest::sha256(), &self.private_key)?;
+        let mut signer =
+            Signer::new(MessageDigest::sha256(), &self.private_key)?;
         signer.sign_oneshot_to_vec(data)
     }
 

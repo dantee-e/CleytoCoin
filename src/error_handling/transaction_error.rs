@@ -93,7 +93,10 @@ impl fmt::Display for TransactionError {
                 )
             }
             TransactionError::DuplicateInput => {
-                write!(f, "The transaction spends the same output more than once.")
+                write!(
+                    f,
+                    "The transaction spends the same output more than once."
+                )
             }
             TransactionError::UtxoNotFound => {
                 write!(

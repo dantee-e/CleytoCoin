@@ -13,7 +13,9 @@ pub struct NodeIdentity {
 
 impl NodeIdentity {
     pub fn generate() -> Self {
-        Self { key: Wallet::new().1 }
+        Self {
+            key: Wallet::new().1,
+        }
     }
 
     pub fn from_key(key: WalletPK) -> Self {
@@ -38,7 +40,9 @@ impl NodeIdentity {
     }
 
     pub fn sign(&self, data: &[u8]) -> Vec<u8> {
-        self.key.sign(data).expect("Failed to sign with the node key")
+        self.key
+            .sign(data)
+            .expect("Failed to sign with the node key")
     }
 
     pub fn decrypt(&self, data: &[u8]) -> Option<Vec<u8>> {

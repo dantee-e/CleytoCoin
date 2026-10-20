@@ -47,7 +47,8 @@ pub fn mining_loop(
             stop.load(Ordering::Relaxed)
                 || state.lock().unwrap().chain().get_last_hash() != tip
         };
-        let Some(block) = candidate.mine_block_until(difficulty, should_stop) else {
+        let Some(block) = candidate.mine_block_until(difficulty, should_stop)
+        else {
             continue;
         };
 

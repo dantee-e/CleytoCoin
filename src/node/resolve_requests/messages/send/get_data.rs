@@ -68,8 +68,7 @@ pub async fn get_data_transaction(
     header: TransactionHeader,
     connected_nodes: &HashSet<ConnectedNodeInfo>,
 ) -> Option<Transaction> {
-    let message =
-        Message::GetData(GetDataMessage::Transaction(header.clone()));
+    let message = Message::GetData(GetDataMessage::Transaction(header.clone()));
 
     get_data(message, connected_nodes, |transaction: &Transaction| {
         transaction.to_header() == header

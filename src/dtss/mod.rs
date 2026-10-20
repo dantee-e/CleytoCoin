@@ -28,7 +28,8 @@ fn dtss_error(e: impl std::fmt::Display) -> CleytonError {
 
 /// FROST identifier of a node, derived from its key so every node computes the same one
 pub fn identifier_for(key: &PublicKey) -> Identifier {
-    Identifier::derive(&key.0).expect("Identifier derivation can't fail for non empty keys")
+    Identifier::derive(&key.0)
+        .expect("Identifier derivation can't fail for non empty keys")
 }
 
 /// One run of the DKG, from the point of view of one participant
@@ -59,16 +60,14 @@ impl DkgSession {
             .map(|key| (identifier_for(key), key.clone()))
             .collect();
         if !participants.contains_key(&me_id) {
-            return Err(dtss_error("This node is not a participant of the DKG"));
+            return Err(dtss_error(
+                "This node is not a participant of the DKG",
+            ));
         }
 
-        let (secret, package) = dkg::part1(
-            me_id,
-            participants.len() as u16,
-            threshold,
-            OsRng,
-        )
-        .map_err(dtss_error)?;
+        let (secret, package) =
+            dkg::part1(me_id, participants.len() as u16, threshold, OsRng)
+                .map_err(dtss_error)?;
 
         Ok((
             Self {
@@ -105,7 +104,8 @@ impl DkgSession {
         if from_id == self.me || !self.participants.contains_key(&from_id) {
             return Err(dtss_error("Round 1 package from a non participant"));
         }
-        let package = dkg::round1::Package::deserialize(package).map_err(dtss_error)?;
+        let package =
+            dkg::round1::Package::deserialize(package).map_err(dtss_error)?;
         self.round1_received.insert(from_id, package);
 
         if self.round1_received.len() + 1 < self.participants.len() {
@@ -143,7 +143,8 @@ impl DkgSession {
         if from_id == self.me || !self.participants.contains_key(&from_id) {
             return Err(dtss_error("Round 2 package from a non participant"));
         }
-        let package = dkg::round2::Package::deserialize(package).map_err(dtss_error)?;
+        let package =
+            dkg::round2::Package::deserialize(package).map_err(dtss_error)?;
         self.round2_received.insert(from_id, package);
         self.try_finish()?;
         Ok(self.result.as_ref())
@@ -158,8 +159,9 @@ impl DkgSession {
         let Some(secret) = &self.round2_secret else {
             return Ok(());
         };
-        let result = dkg::part3(secret, &self.round1_received, &self.round2_received)
-            .map_err(dtss_error)?;
+        let result =
+            dkg::part3(secret, &self.round1_received, &self.round2_received)
+                .map_err(dtss_error)?;
         self.result = Some(result);
         Ok(())
     }
@@ -174,7 +176,9 @@ pub fn verifying_key_bytes(public: &PublicKeyPackage) -> Vec<u8> {
 }
 
 /// Round 1 of signing: the nonces stay with the signer, the commitments go to the coordinator
-pub fn commit(key_package: &KeyPackage) -> CleytoResult<(SigningNonces, Vec<u8>)> {
+pub fn commit(
+    key_package: &KeyPackage,
+) -> CleytoResult<(SigningNonces, Vec<u8>)> {
     let (nonces, commitments) =
         frost::round1::commit(key_package.signing_share(), &mut OsRng);
     Ok((nonces, commitments.serialize().map_err(dtss_error)?))
@@ -204,13 +208,17 @@ pub fn sign(
     nonces: &SigningNonces,
     key_package: &KeyPackage,
 ) -> CleytoResult<Vec<u8>> {
-    let package = SigningPackage::deserialize(signing_package).map_err(dtss_error)?;
-    let share = frost::round2::sign(&package, nonces, key_package).map_err(dtss_error)?;
+    let package =
+        SigningPackage::deserialize(signing_package).map_err(dtss_error)?;
+    let share = frost::round2::sign(&package, nonces, key_package)
+        .map_err(dtss_error)?;
     Ok(share.serialize())
 }
 
 /// The message a signing package asks to sign
-pub fn signing_package_message(signing_package: &[u8]) -> CleytoResult<Vec<u8>> {
+pub fn signing_package_message(
+    signing_package: &[u8],
+) -> CleytoResult<Vec<u8>> {
     Ok(SigningPackage::deserialize(signing_package)
         .map_err(dtss_error)?
         .message()
@@ -223,7 +231,8 @@ pub fn aggregate(
     shares: &BTreeMap<PublicKey, Vec<u8>>,
     public: &PublicKeyPackage,
 ) -> CleytoResult<Vec<u8>> {
-    let package = SigningPackage::deserialize(signing_package).map_err(dtss_error)?;
+    let package =
+        SigningPackage::deserialize(signing_package).map_err(dtss_error)?;
     let mut parsed = BTreeMap::new();
     for (key, share) in shares {
         parsed.insert(
@@ -261,7 +270,8 @@ pub mod testing {
         let mut sessions = Vec::new();
         let mut round1 = Vec::new();
         for key in keys {
-            let (session, package) = DkgSession::start(epoch, key, keys, threshold).unwrap();
+            let (session, package) =
+                DkgSession::start(epoch, key, keys, threshold).unwrap();
             sessions.push(session);
             round1.push((key.clone(), package));
         }
@@ -272,7 +282,9 @@ pub mod testing {
                 if *from == keys[i] {
                     continue;
                 }
-                if let Some(packages) = session.receive_round1(from, package).unwrap() {
+                if let Some(packages) =
+                    session.receive_round1(from, package).unwrap()
+                {
                     for (to, package) in packages {
                         round2.push((keys[i].clone(), to, package));
                     }
@@ -322,8 +334,12 @@ mod tests {
     use super::*;
     use crate::chain::wallet::Wallet;
 
-    fn run_dkg(n: usize, threshold: u16) -> Vec<(PublicKey, KeyPackage, PublicKeyPackage)> {
-        let keys: Vec<PublicKey> = (0..n).map(|_| Wallet::new().0.to_public_key()).collect();
+    fn run_dkg(
+        n: usize,
+        threshold: u16,
+    ) -> Vec<(PublicKey, KeyPackage, PublicKeyPackage)> {
+        let keys: Vec<PublicKey> =
+            (0..n).map(|_| Wallet::new().0.to_public_key()).collect();
         run_dkg_with(&keys, threshold, 0)
     }
 
@@ -349,7 +365,8 @@ mod tests {
     #[test]
     fn fewer_than_threshold_cant_sign() {
         let participants = run_dkg(4, 3);
-        let result = threshold_sign(&[&participants[0], &participants[1]], b"deposit");
+        let result =
+            threshold_sign(&[&participants[0], &participants[1]], b"deposit");
         assert!(result.is_err());
     }
 }

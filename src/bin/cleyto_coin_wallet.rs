@@ -4,8 +4,8 @@ use cleyto_coin::chain::wallet::WalletPK;
 use cleyto_coin::error_handling::{CleytoResult, CleytonError};
 use cleyto_coin::offline::wallet::OfflineWallet;
 use cleyto_coin::{
-    fetch_deposit_authorization, fetch_network_keys, fetch_utxos, generate, send,
-    send_transaction_to, submit_resync, DEFAULT_NODE_URL,
+    fetch_deposit_authorization, fetch_network_keys, fetch_utxos, generate,
+    send, send_transaction_to, submit_resync, DEFAULT_NODE_URL,
 };
 use openssl::pkey::PKey;
 use serde::{de::DeserializeOwned, Serialize};
@@ -133,7 +133,11 @@ enum Args {
     /// Offline wallet
     Offline {
         /// Directory of the offline wallet
-        #[structopt(long, parse(from_os_str), default_value = "./offline_wallet")]
+        #[structopt(
+            long,
+            parse(from_os_str),
+            default_value = "./offline_wallet"
+        )]
         dir: PathBuf,
 
         /// Node used for the online operations
@@ -155,16 +159,25 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> CleytoResult<()> {
     Ok(std::fs::write(path, serde_json::to_vec_pretty(value)?)?)
 }
 
-fn read_private_key(path: &Path, password: &Option<String>) -> CleytoResult<WalletPK> {
+fn read_private_key(
+    path: &Path,
+    password: &Option<String>,
+) -> CleytoResult<WalletPK> {
     let pem = std::fs::read(path)?;
     let key = match password {
-        Some(password) => PKey::private_key_from_pem_passphrase(&pem, password.as_bytes())?,
+        Some(password) => {
+            PKey::private_key_from_pem_passphrase(&pem, password.as_bytes())?
+        }
         None => PKey::private_key_from_pem(&pem)?,
     };
     Ok(WalletPK::from(key))
 }
 
-async fn offline(dir: &Path, node: &str, command: OfflineArgs) -> CleytoResult<()> {
+async fn offline(
+    dir: &Path,
+    node: &str,
+    command: OfflineArgs,
+) -> CleytoResult<()> {
     if let OfflineArgs::Init = command {
         if dir.exists() {
             return Err(CleytonError::OfflineError(format!(
@@ -173,7 +186,9 @@ async fn offline(dir: &Path, node: &str, command: OfflineArgs) -> CleytoResult<(
             )));
         }
         let mut wallet = OfflineWallet::new();
-        wallet.trust_network_keys(fetch_network_keys(node).await.unwrap_or_default());
+        wallet.trust_network_keys(
+            fetch_network_keys(node).await.unwrap_or_default(),
+        );
         wallet.save(dir)?;
         println!("Offline wallet created in {}", dir.display());
         println!("{}", String::from_utf8_lossy(&wallet.ovk().to_pem()?));
@@ -182,12 +197,16 @@ async fn offline(dir: &Path, node: &str, command: OfflineArgs) -> CleytoResult<(
 
     let mut wallet = OfflineWallet::load(dir)?;
     let pending_path = dir.join(PENDING_DEPOSITS_FILE);
-    let mut pending: Vec<Transaction> = read_json(&pending_path).unwrap_or_default();
+    let mut pending: Vec<Transaction> =
+        read_json(&pending_path).unwrap_or_default();
 
     match command {
         OfflineArgs::Init => unreachable!(),
         OfflineArgs::Info => {
-            println!("ovk:\n{}", String::from_utf8_lossy(&wallet.ovk().to_pem()?));
+            println!(
+                "ovk:\n{}",
+                String::from_utf8_lossy(&wallet.ovk().to_pem()?)
+            );
             println!("Offline balance: {}", wallet.balance());
             println!("θ: {}", wallet.tee().theta());
             println!("Deposits waiting for authorization: {}", pending.len());
@@ -247,7 +266,10 @@ async fn offline(dir: &Path, node: &str, command: OfflineArgs) -> CleytoResult<(
         OfflineArgs::Pay { request, out } => {
             let offer = wallet.pay(&read_json(&request)?)?;
             write_json(&out, &offer)?;
-            println!("Offer written to {}, the coins stay frozen until the answer", out.display());
+            println!(
+                "Offer written to {}, the coins stay frozen until the answer",
+                out.display()
+            );
         }
         OfflineArgs::Accept { offer, out } => {
             let response = wallet.receive(read_json(&offer)?)?;

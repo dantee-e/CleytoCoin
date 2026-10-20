@@ -115,7 +115,9 @@ impl Block {
     /// leaves is not a power of two, it copies the last transaction's hash until we have enough
     /// leaves for a binary tree, and then it collapses the tree into the root, which is then
     /// returned.
-    pub(crate) fn calculate_merkle_root(transactions: &[Transaction]) -> [u8; 32] {
+    pub(crate) fn calculate_merkle_root(
+        transactions: &[Transaction],
+    ) -> [u8; 32] {
         if transactions.is_empty() {
             return [0; 32];
         }

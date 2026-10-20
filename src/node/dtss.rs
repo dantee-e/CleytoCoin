@@ -11,7 +11,9 @@ use openssl::sha::sha256;
 use serde::{Deserialize, Serialize};
 
 use crate::chain::block::Block;
-use crate::chain::utils::{car_threshold, MIN_BLOCKS_TO_BE_ELIGIBLE, MIN_NODES_FOR_CAR};
+use crate::chain::utils::{
+    car_threshold, MIN_BLOCKS_TO_BE_ELIGIBLE, MIN_NODES_FOR_CAR,
+};
 use crate::chain::utxo::PublicKey;
 use crate::dtss::{self, DkgSession};
 use crate::error_handling::{CleytoResult, CleytonError};
@@ -61,7 +63,8 @@ pub struct SignedDtssMessage {
 
 impl SignedDtssMessage {
     fn bytes(payload: &DtssPayload) -> Vec<u8> {
-        serde_json::to_vec(payload).expect("DTSS payload serialization can't fail")
+        serde_json::to_vec(payload)
+            .expect("DTSS payload serialization can't fail")
     }
 
     pub fn new(identity: &NodeIdentity, payload: DtssPayload) -> Self {
@@ -141,9 +144,9 @@ impl NodeState {
             || epoch != self.chain.offline.network_keys.len() as u64
             || !participants.contains(&me)
             || !participants.contains(from)
-            || participants
-                .iter()
-                .any(|key| mined.get(key).copied().unwrap_or(0) < MIN_BLOCKS_TO_BE_ELIGIBLE)
+            || participants.iter().any(|key| {
+                mined.get(key).copied().unwrap_or(0) < MIN_BLOCKS_TO_BE_ELIGIBLE
+            })
         {
             return Err(dtss_error("Invalid DKG invitation"));
         }
@@ -162,8 +165,12 @@ impl NodeState {
             return Ok(Vec::new());
         }
         let threshold = car_threshold(participants.len());
-        let (session, package) =
-            DkgSession::start(epoch, &self.identity.public_key(), &participants, threshold)?;
+        let (session, package) = DkgSession::start(
+            epoch,
+            &self.identity.public_key(),
+            &participants,
+            threshold,
+        )?;
         self.dtss.sessions.insert(key, session);
 
         let message = Message::Dtss(SignedDtssMessage::new(
@@ -234,11 +241,15 @@ impl NodeState {
             } => {
                 self.check_dkg(epoch, &participants, threshold, &from)?;
                 // The invitation of another participant starts this node's part too
-                let mut outgoing = self.start_dkg(epoch, participants.clone())?;
+                let mut outgoing =
+                    self.start_dkg(epoch, participants.clone())?;
 
                 let key = (epoch, participants.clone());
-                let session = self.dtss.sessions.get_mut(&key).expect("Started above");
-                if let Some(packages) = session.receive_round1(&from, &package)? {
+                let session =
+                    self.dtss.sessions.get_mut(&key).expect("Started above");
+                if let Some(packages) =
+                    session.receive_round1(&from, &package)?
+                {
                     let mut round2 = Vec::new();
                     for (to, package) in packages {
                         let Some(node) = self.node_info_of(&to) else {
@@ -251,7 +262,10 @@ impl NodeState {
                         };
                         round2.push((
                             node,
-                            Message::Dtss(SignedDtssMessage::new(&self.identity, payload)),
+                            Message::Dtss(SignedDtssMessage::new(
+                                &self.identity,
+                                payload,
+                            )),
                         ));
                     }
                     if let Some(sent) = self.dtss.sent.get_mut(&key) {
@@ -268,20 +282,20 @@ impl NodeState {
                 encrypted_package,
             } => {
                 let key = (epoch, participants);
-                let package = self
-                    .identity
-                    .decrypt(&encrypted_package)
-                    .ok_or_else(|| dtss_error("Could not decrypt the round 2 package"))?;
-                let session = self
-                    .dtss
-                    .sessions
-                    .get_mut(&key)
-                    .ok_or_else(|| dtss_error("Round 2 package of an unknown DKG"))?;
+                let package =
+                    self.identity.decrypt(&encrypted_package).ok_or_else(
+                        || dtss_error("Could not decrypt the round 2 package"),
+                    )?;
+                let session =
+                    self.dtss.sessions.get_mut(&key).ok_or_else(|| {
+                        dtss_error("Round 2 package of an unknown DKG")
+                    })?;
                 session.receive_round2(&from, &package)?;
                 Ok((None, self.finish_dkg(&key)))
             }
             DtssPayload::SignCommit { authorization } => {
-                let (key_package, _) = self.share_to_authorize(&authorization)?;
+                let (key_package, _) =
+                    self.share_to_authorize(&authorization)?;
                 let (nonces, commitments) = dtss::commit(&key_package)?;
                 self.dtss
                     .nonces
@@ -292,17 +306,25 @@ impl NodeState {
                 authorization,
                 signing_package,
             } => {
-                let (key_package, _) = self.share_to_authorize(&authorization)?;
+                let (key_package, _) =
+                    self.share_to_authorize(&authorization)?;
                 // Only sign what was agreed
-                if dtss::signing_package_message(&signing_package)? != authorization.message() {
-                    return Err(dtss_error("The signing package has another message"));
+                if dtss::signing_package_message(&signing_package)?
+                    != authorization.message()
+                {
+                    return Err(dtss_error(
+                        "The signing package has another message",
+                    ));
                 }
                 let nonces = self
                     .dtss
                     .nonces
                     .remove(&(signing_session(&authorization), from))
-                    .ok_or_else(|| dtss_error("No commitments for this authorization"))?;
-                let share = dtss::sign(&signing_package, &nonces, &key_package)?;
+                    .ok_or_else(|| {
+                        dtss_error("No commitments for this authorization")
+                    })?;
+                let share =
+                    dtss::sign(&signing_package, &nonces, &key_package)?;
                 Ok((Some(share), Vec::new()))
             }
         }
@@ -316,20 +338,30 @@ impl NodeState {
     ) -> CleytoResult<(KeyPackage, PublicKeyPackage)> {
         let offline = &self.chain.offline;
         offline
-            .check_authorization_request(authorization, self.chain.get_last_index() + 1)
+            .check_authorization_request(
+                authorization,
+                self.chain.get_last_index() + 1,
+            )
             .map_err(dtss_error)?;
         let key = offline
             .latest_network_key()
             .filter(|key| key.epoch == authorization.epoch)
-            .ok_or_else(|| dtss_error("Authorization with an old network key"))?;
+            .ok_or_else(|| {
+                dtss_error("Authorization with an old network key")
+            })?;
         self.dtss
             .shares
             .get(&key.verifying_key)
             .cloned()
-            .ok_or_else(|| dtss_error("This node has no share of the network key"))
+            .ok_or_else(|| {
+                dtss_error("This node has no share of the network key")
+            })
     }
 
-    pub(crate) fn add_pending_network_key(&mut self, record: NetworkKeyRecord) -> bool {
+    pub(crate) fn add_pending_network_key(
+        &mut self,
+        record: NetworkKeyRecord,
+    ) -> bool {
         let pending = &mut self.pending_offline.network_keys;
         if record.epoch < self.chain.offline.network_keys.len() as u64
             || pending.contains(&record)
@@ -371,7 +403,10 @@ impl NodeState {
     }
 
     /// Resynchronizations are checked against the chain before being accepted
-    pub(crate) fn add_pending_resync(&mut self, record: ResyncRecord) -> CleytoResult<bool> {
+    pub(crate) fn add_pending_resync(
+        &mut self,
+        record: ResyncRecord,
+    ) -> CleytoResult<bool> {
         if self.pending_offline.resyncs.contains(&record) {
             return Ok(false);
         }
@@ -407,7 +442,8 @@ impl NodeState {
             }
         }
         for record in &self.pending_offline.resyncs {
-            let (mut try_offline, mut try_utxos) = (offline.clone(), utxos.clone());
+            let (mut try_offline, mut try_utxos) =
+                (offline.clone(), utxos.clone());
             if try_offline.settle_resync(record, &mut try_utxos).is_ok() {
                 (offline, utxos) = (try_offline, try_utxos);
                 data.resyncs.push(record.clone());
@@ -463,11 +499,10 @@ impl NodeState {
             .offline
             .latest_network_key()
             .is_none_or(|key| key.participants != participants);
-        let already_done = self
-            .pending_offline
-            .network_keys
-            .iter()
-            .any(|record| record.epoch == epoch && record.participants == participants);
+        let already_done =
+            self.pending_offline.network_keys.iter().any(|record| {
+                record.epoch == epoch && record.participants == participants
+            });
         if participants.len() >= MIN_NODES_FOR_CAR
             && participants.contains(&me)
             && changed
@@ -475,7 +510,9 @@ impl NodeState {
         {
             match self.start_dkg(epoch, participants) {
                 Ok(messages) => outgoing.extend(messages),
-                Err(e) => self.log_error(format!("Could not start the DKG: {e}")),
+                Err(e) => {
+                    self.log_error(format!("Could not start the DKG: {e}"))
+                }
             }
         }
 
@@ -483,7 +520,9 @@ impl NodeState {
         if let Some(key) = self.chain.offline.latest_network_key().cloned() {
             if self.dtss.has_share_of(&key) {
                 let next_height = self.chain.get_last_index() + 1;
-                for (txid, deposit) in self.chain.offline.deposits_to_authorize(next_height) {
+                for (txid, deposit) in
+                    self.chain.offline.deposits_to_authorize(next_height)
+                {
                     let already = self
                         .pending_offline
                         .authorizations
@@ -493,8 +532,11 @@ impl NodeState {
                         continue;
                     }
                     let waited = next_height
-                        - (deposit.height + crate::chain::utils::DEPOSIT_CONFIRMATIONS);
-                    let turn = (deposit.height + waited / COORDINATOR_TURN_BLOCKS) as usize;
+                        - (deposit.height
+                            + crate::chain::utils::DEPOSIT_CONFIRMATIONS);
+                    let turn = (deposit.height
+                        + waited / COORDINATOR_TURN_BLOCKS)
+                        as usize;
                     if key.participants[turn % key.participants.len()] == me {
                         self.dtss.authorizing.insert(txid);
                         to_coordinate.push(txid);
@@ -521,13 +563,19 @@ impl OfflineState {
             .deposits
             .get(&authorization.deposit_txid)
             .ok_or("Authorization of an unknown deposit")?;
-        if deposit.height + crate::chain::utils::DEPOSIT_CONFIRMATIONS > height {
+        if deposit.height + crate::chain::utils::DEPOSIT_CONFIRMATIONS > height
+        {
             return Err("Deposit without enough confirmations".into());
         }
-        if self.authorizations.contains_key(&authorization.deposit_txid) {
+        if self
+            .authorizations
+            .contains_key(&authorization.deposit_txid)
+        {
             return Err("Deposit already authorized".into());
         }
-        if deposit.coin != authorization.coin || deposit.coin.output.owner != authorization.ovk {
+        if deposit.coin != authorization.coin
+            || deposit.coin.output.owner != authorization.ovk
+        {
             return Err("Authorization doesn't match the deposit".into());
         }
         Ok(())
@@ -545,7 +593,10 @@ pub(crate) fn deliver(outgoing: Vec<Outgoing>) {
 /// Coordinates the threshold signature of a deposit's authorization: asks the other holders of
 /// the CAR for their commitments, builds the signing package with `threshold` of them, gets
 /// their shares and aggregates them into σ_rede(txd), which is then sent to every node.
-pub(crate) fn coordinate_authorization(state: &Arc<Mutex<NodeState>>, txid: Txid) {
+pub(crate) fn coordinate_authorization(
+    state: &Arc<Mutex<NodeState>>,
+    txid: Txid,
+) {
     let result = try_coordinate_authorization(state, txid);
     let mut guard = state.lock().unwrap();
     guard.dtss.authorizing.remove(&txid);
@@ -555,8 +606,9 @@ pub(crate) fn coordinate_authorization(state: &Arc<Mutex<NodeState>>, txid: Txid
 }
 
 fn ask(node: &ConnectedNodeInfo, message: &Message) -> CleytoResult<Vec<u8>> {
-    let body =
-        async_std::task::block_on(send_message_to_connected_node(node, message))?;
+    let body = async_std::task::block_on(send_message_to_connected_node(
+        node, message,
+    ))?;
     Ok(serde_json::from_str(&body)?)
 }
 
@@ -637,7 +689,8 @@ fn try_coordinate_authorization(
     }
 
     // Round 2
-    let signing_package = dtss::signing_package(&commitments, &authorization.message())?;
+    let signing_package =
+        dtss::signing_package(&commitments, &authorization.message())?;
     let (share_message, public, my_share, my_key) = {
         let mut guard = state.lock().unwrap();
         let (key_package, public) = guard.share_to_authorize(&authorization)?;
@@ -663,7 +716,8 @@ fn try_coordinate_authorization(
     }
 
     let mut authorization = authorization;
-    authorization.signature = dtss::aggregate(&signing_package, &shares, &public)?;
+    authorization.signature =
+        dtss::aggregate(&signing_package, &shares, &public)?;
     if !authorization.verify(std::slice::from_ref(&key)) {
         return Err(dtss_error("The aggregated signature is invalid"));
     }
@@ -673,7 +727,11 @@ fn try_coordinate_authorization(
         guard.add_pending_authorization(authorization.clone());
         guard.connected_nodes.clone()
     };
-    send_message(&Message::DepositAuthorization(authorization), &connected, None);
+    send_message(
+        &Message::DepositAuthorization(authorization),
+        &connected,
+        None,
+    );
     Ok(())
 }
 

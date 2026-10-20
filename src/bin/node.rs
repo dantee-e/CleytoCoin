@@ -4,8 +4,7 @@ use std::time::Duration;
 
 use cleyto_coin::{
     add_name_to_running_servers, kill_all_nodes, kill_node, new_server_name,
-    node::RunOptions,
-    run_server_new_process, run_server_with_gui_and_options,
+    node::RunOptions, run_server_new_process, run_server_with_gui_and_options,
     run_server_with_options,
 };
 use structopt::StructOpt;
@@ -91,7 +90,9 @@ fn main() {
             let options = RunOptions {
                 port,
                 mine,
-                min_block_interval: Duration::from_millis(min_block_interval_ms),
+                min_block_interval: Duration::from_millis(
+                    min_block_interval_ms,
+                ),
                 discovery,
                 key_file: key_file.clone(),
             };

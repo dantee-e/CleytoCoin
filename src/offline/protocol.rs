@@ -64,7 +64,11 @@ pub struct PaymentResponse {
 }
 
 impl PaymentResponse {
-    pub fn message(txid: &Txid, nonce: &[u8; 32], result: &PaymentResult) -> Vec<u8> {
+    pub fn message(
+        txid: &Txid,
+        nonce: &[u8; 32],
+        result: &PaymentResult,
+    ) -> Vec<u8> {
         let mut message = b"CLEYTOCOIN_OFFLINE_RESPONSE_V1".to_vec();
         message.extend(txid);
         message.extend(nonce);

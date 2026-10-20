@@ -34,11 +34,8 @@ fn mined_block_is_valid_and_pays_reward_plus_fees() {
     let (receiver, _) = Wallet::new();
 
     // 900 out of 1000: 100 of fee
-    let transaction = spend_all(
-        &chain,
-        &owner,
-        vec![TransactionOutput::new(900, &receiver)],
-    );
+    let transaction =
+        spend_all(&chain, &owner, vec![TransactionOutput::new(900, &receiver)]);
     let block = mine_next(&chain, &[transaction], &miner.to_public_key());
     assert!(block.meets_difficulty(TEST_DIFFICULTY));
     chain.try_add_block(block).unwrap();
@@ -55,7 +52,11 @@ fn candidate_skips_invalid_and_double_spending_transactions() {
     let (chain, owner, miner) = funded_chain();
     let (receiver, _) = Wallet::new();
 
-    let first = spend_all(&chain, &owner, vec![TransactionOutput::new(1000, &receiver)]);
+    let first = spend_all(
+        &chain,
+        &owner,
+        vec![TransactionOutput::new(1000, &receiver)],
+    );
     let double_spend =
         spend_all(&chain, &owner, vec![TransactionOutput::new(999, &receiver)]);
     let unknown_coin = Transaction::default();
@@ -78,7 +79,9 @@ fn reject_blocks_breaking_the_rules() {
 
     // Wrong parent
     let mut other = Chain::with_difficulty(vec![], TEST_DIFFICULTY);
-    other.try_add_block(mine_next(&other, &[], &miner_key)).unwrap();
+    other
+        .try_add_block(mine_next(&other, &[], &miner_key))
+        .unwrap();
     let orphan = mine_next(&other, &[], &miner_key);
     assert!(matches!(
         block_error(chain.validate_block(&orphan)),
@@ -98,10 +101,14 @@ fn reject_blocks_breaking_the_rules() {
     ));
 
     // No coinbase
-    let transaction =
-        spend_all(&chain, &owner, vec![TransactionOutput::new(1000, &receiver)]);
-    let block = Block::new_at(&chain, vec![transaction.clone()], miner_key.0.clone())
-        .mine_block(TEST_DIFFICULTY);
+    let transaction = spend_all(
+        &chain,
+        &owner,
+        vec![TransactionOutput::new(1000, &receiver)],
+    );
+    let block =
+        Block::new_at(&chain, vec![transaction.clone()], miner_key.0.clone())
+            .mine_block(TEST_DIFFICULTY);
     assert!(matches!(
         block_error(chain.validate_block(&block)),
         BlockError::MissingCoinbase
@@ -128,7 +135,8 @@ fn reject_blocks_breaking_the_rules() {
     // Tampered after mining: the hash no longer matches
     let mut tampered: serde_json::Value =
         serde_json::to_value(mine_next(&chain, &[], &miner_key)).unwrap();
-    tampered["nonce"] = serde_json::json!(tampered["nonce"].as_u64().unwrap() + 1);
+    tampered["nonce"] =
+        serde_json::json!(tampered["nonce"].as_u64().unwrap() + 1);
     let tampered: Block = serde_json::from_value(tampered).unwrap();
     assert!(matches!(
         block_error(chain.validate_block(&tampered)),
@@ -144,13 +152,20 @@ fn longest_chain_wins_conflict() {
     let (miner_b, _) = Wallet::new();
     let (receiver, _) = Wallet::new();
 
-    let transaction =
-        spend_all(&chain, &owner, vec![TransactionOutput::new(1000, &receiver)]);
+    let transaction = spend_all(
+        &chain,
+        &owner,
+        vec![TransactionOutput::new(1000, &receiver)],
+    );
 
     // Branch A: one block with the transaction
     let mut branch_a = chain.clone();
     branch_a
-        .try_add_block(mine_next(&branch_a, std::slice::from_ref(&transaction), &miner_a.to_public_key()))
+        .try_add_block(mine_next(
+            &branch_a,
+            std::slice::from_ref(&transaction),
+            &miner_a.to_public_key(),
+        ))
         .unwrap();
 
     // Branch B: two empty blocks
@@ -180,7 +195,9 @@ fn longest_chain_wins_conflict() {
 #[test]
 fn chain_with_an_invalid_block_is_rejected() {
     let (mut chain, _, miner) = funded_chain();
-    chain.try_add_block(mine_next(&chain, &[], &miner.to_public_key())).unwrap();
+    chain
+        .try_add_block(mine_next(&chain, &[], &miner.to_public_key()))
+        .unwrap();
 
     // Added without validation
     let unmined = Block::candidate(&chain, &[], &miner.to_public_key());

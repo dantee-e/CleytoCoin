@@ -20,7 +20,9 @@ use super::authorization::{DepositAuthorization, NetworkKeyRecord};
 use super::local_chain::{LocalChain, LocalEntry};
 use super::Txid;
 use crate::chain::transaction::Transaction;
-use crate::chain::utils::{DEPOSIT_CONFIRMATIONS, MIN_BLOCKS_TO_BE_ELIGIBLE, MIN_NODES_FOR_CAR};
+use crate::chain::utils::{
+    DEPOSIT_CONFIRMATIONS, MIN_BLOCKS_TO_BE_ELIGIBLE, MIN_NODES_FOR_CAR,
+};
 use crate::chain::utxo::{OutPoint, PublicKey, UtxoSet, UTXO};
 use crate::error_handling::TransactionError;
 
@@ -46,7 +48,9 @@ pub struct OfflineBlockData {
 
 impl OfflineBlockData {
     pub fn is_empty(&self) -> bool {
-        self.network_keys.is_empty() && self.authorizations.is_empty() && self.resyncs.is_empty()
+        self.network_keys.is_empty()
+            && self.authorizations.is_empty()
+            && self.resyncs.is_empty()
     }
 }
 
@@ -82,7 +86,10 @@ impl OfflineState {
     }
 
     /// Deposits with enough confirmations at `height` and no authorization yet
-    pub fn deposits_to_authorize(&self, height: u64) -> Vec<(Txid, PendingDeposit)> {
+    pub fn deposits_to_authorize(
+        &self,
+        height: u64,
+    ) -> Vec<(Txid, PendingDeposit)> {
         self.deposits
             .iter()
             .filter(|(txid, deposit)| {
@@ -94,7 +101,10 @@ impl OfflineState {
     }
 
     /// Offline rules for a transaction going through the pool or a block
-    pub fn check_transaction(&self, transaction: &Transaction) -> Result<(), TransactionError> {
+    pub fn check_transaction(
+        &self,
+        transaction: &Transaction,
+    ) -> Result<(), TransactionError> {
         if transaction.offline {
             return Err(TransactionError::OfflineTransactionOutsideResync);
         }
@@ -105,14 +115,20 @@ impl OfflineState {
         {
             return Err(TransactionError::FrozenUtxo);
         }
-        if transaction.deposit && transaction.outputs.first().is_none_or(|o| o.value == 0) {
+        if transaction.deposit
+            && transaction.outputs.first().is_none_or(|o| o.value == 0)
+        {
             return Err(TransactionError::InvalidDeposit);
         }
         Ok(())
     }
 
     /// Updates the offline state with a transaction of a block at `height`
-    pub fn apply_transaction(&mut self, transaction: &Transaction, height: u64) {
+    pub fn apply_transaction(
+        &mut self,
+        transaction: &Transaction,
+        height: u64,
+    ) {
         for input in &transaction.inputs {
             self.frozen.remove(&input.prev);
         }
@@ -130,18 +146,28 @@ impl OfflineState {
         mined: &HashMap<PublicKey, usize>,
     ) -> Result<(), String> {
         if record.epoch != self.network_keys.len() as u64 {
-            return Err(format!("Network key of epoch {} out of order", record.epoch));
+            return Err(format!(
+                "Network key of epoch {} out of order",
+                record.epoch
+            ));
         }
         let n = record.participants.len();
-        if n < MIN_NODES_FOR_CAR || record.threshold as usize > n || record.threshold < 2 {
+        if n < MIN_NODES_FOR_CAR
+            || record.threshold as usize > n
+            || record.threshold < 2
+        {
             return Err("Network key with an invalid (t, n)".into());
         }
         if record.participants.iter().any(|key| {
             mined.get(key).copied().unwrap_or(0) < MIN_BLOCKS_TO_BE_ELIGIBLE
         }) {
-            return Err("Network key with a participant that is not eligible".into());
+            return Err(
+                "Network key with a participant that is not eligible".into()
+            );
         }
-        if frost_ed25519::VerifyingKey::deserialize(&record.verifying_key).is_err() {
+        if frost_ed25519::VerifyingKey::deserialize(&record.verifying_key)
+            .is_err()
+        {
             return Err("Malformed network key".into());
         }
         Ok(())
@@ -157,12 +183,20 @@ impl OfflineState {
             .get(&authorization.deposit_txid)
             .ok_or("Authorization of an unknown deposit")?;
         if deposit.height + DEPOSIT_CONFIRMATIONS > height {
-            return Err("Authorization of a deposit without enough confirmations".into());
+            return Err(
+                "Authorization of a deposit without enough confirmations"
+                    .into(),
+            );
         }
-        if self.authorizations.contains_key(&authorization.deposit_txid) {
+        if self
+            .authorizations
+            .contains_key(&authorization.deposit_txid)
+        {
             return Err("Deposit already authorized".into());
         }
-        if deposit.coin != authorization.coin || deposit.coin.output.owner != authorization.ovk {
+        if deposit.coin != authorization.coin
+            || deposit.coin.output.owner != authorization.ovk
+        {
             return Err("Authorization doesn't match the deposit".into());
         }
         if !authorization.verify(&self.network_keys) {
@@ -185,7 +219,10 @@ impl OfflineState {
         utxos: &mut UtxoSet,
     ) -> Result<(), String> {
         if !record.attestation.verify() {
-            return Err("Resynchronization from a wallet that is not a genuine TEE".into());
+            return Err(
+                "Resynchronization from a wallet that is not a genuine TEE"
+                    .into(),
+            );
         }
         let ovk = &record.attestation.ovk;
         record.chain.verify(ovk)?;
@@ -193,23 +230,37 @@ impl OfflineState {
             record.chain.blocks.last().map(|b| &b.entry),
             Some(LocalEntry::ResyncRequested)
         ) {
-            return Err("The local chain must end with the resynchronization request".into());
+            return Err(
+                "The local chain must end with the resynchronization request"
+                    .into(),
+            );
         }
         let theta = record.chain.theta();
-        if self.resynced_theta.get(ovk).is_some_and(|last| *last >= theta) {
+        if self
+            .resynced_theta
+            .get(ovk)
+            .is_some_and(|last| *last >= theta)
+        {
             return Err("Resynchronization already processed".into());
         }
 
         let mut disputed = false;
         let mut pending_inputs = BTreeSet::new();
-        self.settle_chain(&record.chain, utxos, &mut disputed, &mut pending_inputs, 0)?;
+        self.settle_chain(
+            &record.chain,
+            utxos,
+            &mut disputed,
+            &mut pending_inputs,
+            0,
+        )?;
 
         self.resynced_theta.insert(ovk.clone(), theta);
         if disputed || self.disputed.contains(ovk) {
             self.disputed.insert(ovk.clone());
         } else {
-            self.frozen
-                .retain(|outpoint, owner| owner != ovk || pending_inputs.contains(outpoint));
+            self.frozen.retain(|outpoint, owner| {
+                owner != ovk || pending_inputs.contains(outpoint)
+            });
         }
         Ok(())
     }
@@ -226,14 +277,17 @@ impl OfflineState {
             return Err("Offline payments nested too deep".into());
         }
 
-        let mut sent: BTreeMap<Txid, (Transaction, PublicKey)> = BTreeMap::new();
+        let mut sent: BTreeMap<Txid, (Transaction, PublicKey)> =
+            BTreeMap::new();
         for block in &chain.blocks {
             match &block.entry {
                 LocalEntry::Deposit {
                     deposit,
                     authorization,
                 } => {
-                    if self.authorizations.get(&deposit.txid()) != Some(authorization) {
+                    if self.authorizations.get(&deposit.txid())
+                        != Some(authorization)
+                    {
                         *disputed = true;
                     }
                 }
@@ -242,14 +296,21 @@ impl OfflineState {
                     receiver,
                     ..
                 } => {
-                    sent.insert(transaction.txid(), (transaction.clone(), receiver.clone()));
+                    sent.insert(
+                        transaction.txid(),
+                        (transaction.clone(), receiver.clone()),
+                    );
                 }
                 LocalEntry::SentResult { txid, response } => {
                     if let Some((transaction, receiver)) = sent.remove(txid) {
                         if !response.verify(&receiver) {
                             *disputed = true;
                         } else if response.is_success() {
-                            self.settle_transaction(&transaction, utxos, disputed);
+                            self.settle_transaction(
+                                &transaction,
+                                utxos,
+                                disputed,
+                            );
                         }
                     }
                 }
@@ -259,7 +320,9 @@ impl OfflineState {
                     ..
                 } => {
                     let sender = &offer.sender.ovk;
-                    if !offer.sender.verify() || offer.sender_chain.verify(sender).is_err() {
+                    if !offer.sender.verify()
+                        || offer.sender_chain.verify(sender).is_err()
+                    {
                         *disputed = true;
                         continue;
                     }
@@ -272,7 +335,11 @@ impl OfflineState {
                         &mut BTreeSet::new(),
                         depth + 1,
                     )?;
-                    self.settle_transaction(&offer.transaction, utxos, disputed);
+                    self.settle_transaction(
+                        &offer.transaction,
+                        utxos,
+                        disputed,
+                    );
                 }
                 LocalEntry::Received { .. } | LocalEntry::ResyncRequested => {}
             }
@@ -280,7 +347,8 @@ impl OfflineState {
 
         // Payments without an answer keep their inputs frozen
         for (transaction, _) in sent.values() {
-            pending_inputs.extend(transaction.inputs.iter().map(|input| input.prev));
+            pending_inputs
+                .extend(transaction.inputs.iter().map(|input| input.prev));
         }
         Ok(())
     }
@@ -300,7 +368,10 @@ impl OfflineState {
             .inputs
             .iter()
             .all(|input| self.frozen.contains_key(&input.prev));
-        if !transaction.offline || !inputs_frozen || transaction.verify(utxos).is_err() {
+        if !transaction.offline
+            || !inputs_frozen
+            || transaction.verify(utxos).is_err()
+        {
             // e.g. a coin spent twice: one of the payments can't be settled
             *disputed = true;
             return;
