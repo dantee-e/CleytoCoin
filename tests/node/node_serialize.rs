@@ -7,10 +7,10 @@ use cleyto_coin::{
 fn serialize_and_deserialize_node() {
     let mut chain = Chain::new(vec![]);
 
-    chain.add_block(Block::test_block(&chain));
-    chain.add_block(Block::test_block(&chain));
-    chain.add_block(Block::test_block(&chain));
-    chain.add_block(Block::test_block(&chain));
+    chain.add_block_unchecked(Block::test_block(&chain));
+    chain.add_block_unchecked(Block::test_block(&chain));
+    chain.add_block_unchecked(Block::test_block(&chain));
+    chain.add_block_unchecked(Block::test_block(&chain));
 
     let hashes: Vec<String> =
         chain.blocks.iter().map(|block| block.hash()).collect();

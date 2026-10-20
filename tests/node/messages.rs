@@ -232,7 +232,7 @@ fn block_of_a_longer_unknown_chain_is_not_added_directly() {
 
     // A block two heights ahead: its parent is unknown to the node
     let mut other = state.lock().unwrap().chain().clone();
-    other.add_block(block);
+    other.add_block_unchecked(block);
     let ahead = mine_next(&other, &[], &miner.to_public_key());
 
     let response = post_message(&Message::Block(ahead), &state);

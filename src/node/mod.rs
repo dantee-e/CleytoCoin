@@ -114,7 +114,7 @@ impl NodeState {
 
     /// Adds the block without validating it
     pub fn push_to_chain(&mut self, block: Block) {
-        self.chain.add_block(block);
+        self.chain.add_block_unchecked(block);
         self.on_update();
     }
 

@@ -33,7 +33,7 @@ fn create_block_and_add_chain() {
 
     let block = Block::new(&mut chain, vec![transaction], Vec::new());
 
-    chain.add_block(block);
+    chain.add_block_unchecked(block);
 
     assert!(chain.utxos_owned_by(&wallet1.to_public_key()).is_empty());
     assert_eq!(

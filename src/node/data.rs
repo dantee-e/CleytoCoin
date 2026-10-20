@@ -186,7 +186,7 @@ pub fn read_chain(block_hashes: Option<Vec<String>>) -> CleytoResult<Chain> {
     if let Some(block_hashes) = block_hashes {
         for hash in block_hashes {
             let block = read_block_by_hash(&hash)?;
-            chain.add_block(block);
+            chain.add_block_unchecked(block);
         }
     }
 

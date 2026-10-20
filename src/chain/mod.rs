@@ -75,7 +75,7 @@ impl Chain {
             difficulty,
             offline: OfflineState::default(),
         };
-        chain.add_block(genesis);
+        chain.add_block_unchecked(genesis);
         for block in blocks {
             chain.try_add_block(block)?;
         }
@@ -95,7 +95,7 @@ impl Chain {
     /// Validates the block and adds it on top of the chain
     pub fn try_add_block(&mut self, block: Block) -> CleytoResult<()> {
         self.validate_block(&block)?;
-        self.add_block(block);
+        self.add_block_unchecked(block);
         Ok(())
     }
 
@@ -211,7 +211,7 @@ impl Chain {
     }
 
     /// Adds block without checking anything
-    pub fn add_block(&mut self, block: Block) {
+    pub fn add_block_unchecked(&mut self, block: Block) {
         for transaction in &block.transactions {
             self.offline.apply_transaction(transaction, block.height());
             self.utxos.apply(transaction);
@@ -261,7 +261,7 @@ impl Chain {
         genesis_outputs: Vec<TransactionOutput>,
     ) -> Block {
         let genesis = Block::genesis_block(genesis_outputs);
-        self.add_block(genesis.clone());
+        self.add_block_unchecked(genesis.clone());
         genesis
     }
 
@@ -395,7 +395,7 @@ pub mod testing {
             ],
         );
         let block_1 = Block::new(&mut chain, vec![transaction_1], Vec::new());
-        chain.add_block(block_1);
+        chain.add_block_unchecked(block_1);
 
         // --- Block 2: wallet_1 sends 50000 to wallet_3,
         //              wallet_2 sends 50000 split to wallet_3 and wallet_4 ---
@@ -417,7 +417,7 @@ pub mod testing {
             vec![transaction_2, transaction_3],
             Vec::new(),
         );
-        chain.add_block(block_2);
+        chain.add_block_unchecked(block_2);
 
         // --- Block 3: wallet_3 consolidates its 75000 and sends it all to wallet_5,
         //              wallet_4 sends 25000 split to wallet_1 and wallet_5 ---
@@ -439,7 +439,7 @@ pub mod testing {
             vec![transaction_4, transaction_5],
             Vec::new(),
         );
-        chain.add_block(block_3);
+        chain.add_block_unchecked(block_3);
 
         // --- Block 4: wallet_5 distributes its 90000 back to everyone ---
         let transaction_6 = spend_all(
@@ -454,7 +454,7 @@ pub mod testing {
             ],
         );
         let block_4 = Block::new(&mut chain, vec![transaction_6], Vec::new());
-        chain.add_block(block_4);
+        chain.add_block_unchecked(block_4);
 
         chain
     }
