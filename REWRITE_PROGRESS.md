@@ -6,19 +6,24 @@ final commit once the rewrite is merged.
 
 ## Current step
 
-**Interlude (user request): delete the /submit-transaction endpoint.**
+**Phase 0, commit 3/4: deposit sign request characterization test.**
 
 - Branch: `readable-rewrite`
 - Comparison baseline: `baseline-c2ade07` (points at `c2ade07`)
 - Phase 0 = characterization tests for `src/node/dtss.rs` in
   `tests/node/dtss_messages.rs`, no production changes, one scenario per commit:
   1. DKG happy path (3 peers) — done (5fd993b)
-  2. late-joining peer receiving replayed messages — done
-  3. deposit sign request — next (after the endpoint deletion)
-  4. rejection cases
+  2. late-joining peer receiving replayed messages — done (51aef91)
+  3. deposit sign request — done
+  4. rejection cases — next (incl. the sign-request rejections: no
+     prior commitments, wrong message in the signing package, which
+     need a deposit the coordinator can't authorize)
+- Interlude, approved: 9230bcd deleted the /submit-transaction
+  endpoint (fully substituted by /messages)
 
 ## Last approved commit
 
+- `9230bcd` — delete the /submit-transaction endpoint
 - `5fd993b` — characterize the DKG happy path between three nodes
 - before it (stage setup, approved): `a9648fa` REWRITE_PROGRESS.md,
   `2cf07de` marker commit

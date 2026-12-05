@@ -29,8 +29,11 @@ use cleyto_coin::dtss::{
 use cleyto_coin::node::dtss::{DtssPayload, SignedDtssMessage};
 use cleyto_coin::node::identity::NodeIdentity;
 use cleyto_coin::node::{Message, NodeState, RunOptions};
-use cleyto_coin::offline::authorization::NetworkKeyRecord;
+use cleyto_coin::offline::authorization::{
+    DepositAuthorization, NetworkKeyRecord,
+};
 use cleyto_coin::offline::resync::OfflineBlockData;
+use cleyto_coin::offline::wallet::OfflineWallet;
 use cleyto_coin::{kill_node, run_server_thread_with_options};
 use serial_test::serial;
 
@@ -397,5 +400,189 @@ fn a_node_that_missed_the_dkg_messages_completes_it_with_the_replayed_ones() {
     assert!(
         records.iter().all(|other| other == record),
         "the nodes hold different CVRs"
+    );
+}
+
+/// Runs the DKG between the nodes and mines its CVR, leaving every node holding
+/// a share of the CAR. Returns the published record. The chain must make every
+/// node eligible and the nodes must be connected.
+fn establish_the_car(
+    chain: &mut Chain,
+    nodes: &[TestNode],
+    node_keys: &[PublicKey],
+) -> NetworkKeyRecord {
+    mine_and_post(chain, &nodes[0], &node_keys[0]);
+    wait_for(
+        "the DKG to finish on every node",
+        Duration::from_secs(60),
+        || {
+            nodes
+                .iter()
+                .all(|node| pending_network_keys(node).len() == 1)
+        },
+    );
+    let mut record = pending_network_keys(&nodes[0]);
+    let record = record.pop().unwrap();
+
+    mine_offline_and_post(
+        chain,
+        &nodes[0],
+        &node_keys[1],
+        OfflineBlockData {
+            network_keys: vec![record.clone()],
+            ..OfflineBlockData::default()
+        },
+    );
+    wait_for(
+        "the CVR to be on every chain",
+        Duration::from_secs(60),
+        || {
+            nodes
+                .iter()
+                .all(|node| node.state.lock().unwrap().holds_car_share())
+        },
+    );
+    record
+}
+
+/// The CVRs and authorizations the node is waiting to mine
+fn pending_offline_data(node: &TestNode) -> OfflineBlockData {
+    node.state.lock().unwrap().pending_offline().clone()
+}
+
+#[test]
+#[serial(node_port)]
+fn the_network_authorizes_a_confirmed_deposit_with_a_threshold_signature() {
+    let keys: Vec<(Wallet, WalletPK)> = (0..3).map(|_| Wallet::new()).collect();
+    let node_keys: Vec<PublicKey> = keys
+        .iter()
+        .map(|(wallet, _)| wallet.to_public_key())
+        .collect();
+    let user = Wallet::new();
+    let mut chain = chain_where_everyone_mined(&node_keys, &user.0);
+
+    let nodes = vec![
+        start_node("dtss_deposit_a", 9717, chain.clone(), &keys[0].1),
+        start_node("dtss_deposit_b", 9718, chain.clone(), &keys[1].1),
+        start_node("dtss_deposit_c", 9719, chain.clone(), &keys[2].1),
+    ];
+    connect_all(&nodes);
+    let cvr = establish_the_car(&mut chain, &nodes, &node_keys);
+
+    // The user deposits 600 to their offline wallet
+    let mut offline_wallet = OfflineWallet::new();
+    let coins = chain.utxos_owned_by(&user.0.to_public_key());
+    let deposit = offline_wallet
+        .deposit_transaction(&user.1, &coins, 600)
+        .unwrap();
+    let deposit_txid = deposit.txid();
+    let deposited_coin = deposit.deposited_utxo().unwrap();
+    let deposit_block =
+        mine_next(&chain, std::slice::from_ref(&deposit), &node_keys[2]);
+    chain.try_add_block(deposit_block.clone()).unwrap();
+    deliver(&nodes[0], &Message::Block(deposit_block));
+
+    // Not before the deposit has enough confirmations
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(
+        nodes.iter().all(|node| {
+            pending_offline_data(node).authorizations.is_empty()
+        }),
+        "the deposit was authorized without enough confirmations"
+    );
+
+    // The confirmations arrive; the coordinator of the turn gathers the
+    // commitments and the signature shares of the other holders of the CAR and
+    // publishes σ_rede(txd)
+    mine_and_post(&mut chain, &nodes[0], &node_keys[0]);
+
+    wait_for(
+        "the deposit to be authorized everywhere",
+        Duration::from_secs(60),
+        || {
+            nodes.iter().all(|node| {
+                pending_offline_data(node)
+                    .authorizations
+                    .iter()
+                    .any(|a| a.deposit_txid == deposit_txid)
+            })
+        },
+    );
+
+    // Every node is waiting to mine the same valid authorization: signed by
+    // the CAR, for this deposit, to this offline wallet
+    let authorizations: Vec<DepositAuthorization> = nodes
+        .iter()
+        .map(|node| {
+            let authorization = pending_offline_data(node)
+                .authorizations
+                .into_iter()
+                .find(|a| a.deposit_txid == deposit_txid)
+                .unwrap();
+            assert!(authorization.verify(&[cvr.clone()]));
+            assert_eq!(authorization.ovk, offline_wallet.ovk());
+            assert_eq!(authorization.coin, deposited_coin);
+            assert_eq!(authorization.epoch, cvr.epoch);
+            authorization
+        })
+        .collect();
+    assert!(
+        authorizations.windows(2).all(|pair| pair[0] == pair[1]),
+        "the nodes are waiting to mine different authorizations"
+    );
+
+    // The coins stay frozen until the wallet resynchronizes
+    assert!(nodes.iter().all(|node| {
+        node.state
+            .lock()
+            .unwrap()
+            .chain()
+            .offline
+            .frozen
+            .contains_key(&deposited_coin.outpoint)
+    }));
+
+    // Once the authorization is mined, a new sign request for the same deposit
+    // is refused
+    mine_offline_and_post(
+        &mut chain,
+        &nodes[0],
+        &node_keys[1],
+        OfflineBlockData {
+            authorizations: vec![authorizations[0].clone()],
+            ..OfflineBlockData::default()
+        },
+    );
+    wait_for(
+        "the authorization to be on every chain",
+        Duration::from_secs(30),
+        || {
+            nodes.iter().all(|node| {
+                node.state
+                    .lock()
+                    .unwrap()
+                    .chain()
+                    .offline
+                    .authorizations
+                    .contains_key(&deposit_txid)
+            })
+        },
+    );
+
+    let request = SignedDtssMessage::new(
+        &NodeIdentity::generate(),
+        DtssPayload::SignCommit {
+            authorization: DepositAuthorization::unsigned(
+                deposit_txid,
+                offline_wallet.ovk(),
+                deposited_coin,
+                cvr.epoch,
+            ),
+        },
+    );
+    assert_eq!(
+        post_message(&nodes[0], &Message::Dtss(request)),
+        400,
+        "a sign request for an already authorized deposit was accepted"
     );
 }
