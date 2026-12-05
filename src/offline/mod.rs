@@ -5,6 +5,7 @@
 //! - `attestation`: proof that a wallet key (ovk) lives inside a genuine TEE
 //! - `local_chain`: the local blockchain kept in the untrusted environment (ANC), with every
 //!   block signed by the TEE
+//! - `ledger`: the coins of an offline wallet, computed by replaying its local chain
 //! - `tee`: the simulated TEE, holding the osk, the counter θ and the offline coins
 //! - `protocol`: the messages exchanged by two offline wallets
 //! - `resync`: how the network checks a local chain and settles its payments
@@ -12,6 +13,7 @@
 
 pub mod attestation;
 pub mod authorization;
+pub mod ledger;
 pub mod local_chain;
 pub mod protocol;
 pub mod resync;

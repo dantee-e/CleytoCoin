@@ -87,7 +87,8 @@ src/
 ├── dtss/mod.rs               Pure FROST cryptography: DkgSession, sign, aggregate
 ├── offline/                  The offline payment subsystem
 │   ├── tee.rs                Simulated TEE (osk, θ, seal/unseal)
-│   ├── local_chain.rs        The local chain (ANC) + ledger replay engine
+│   ├── local_chain.rs        The local chain (ANC), every block signed by the TEE
+│   ├── ledger.rs             The offline ledger: coins replayed from the local chain
 │   ├── protocol.rs           PaymentRequest/Offer/Response messages
 │   ├── authorization.rs      CVR (NetworkKeyRecord) and σ_rede(txd)
 │   ├── resync.rs             Network-side settlement + dispute engine

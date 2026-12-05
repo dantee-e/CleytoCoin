@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use super::attestation::TeeAttestation;
 use super::authorization::{DepositAuthorization, NetworkKeyRecord};
-use super::local_chain::{LocalBlock, LocalChain, LocalEntry, OfflineLedger};
+use super::ledger::OfflineLedger;
+use super::local_chain::{LocalBlock, LocalChain, LocalEntry};
 use super::protocol::{
     PaymentOffer, PaymentRequest, PaymentResponse, PaymentResult,
 };

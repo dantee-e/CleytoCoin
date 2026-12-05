@@ -6,7 +6,7 @@ final commit once the rewrite is merged.
 
 ## Current step
 
-**Phase 0 complete (5/5). Next: Phase 1 — Cluster A (offline tree).**
+**Phase 1, commit 1: extract the offline ledger into its own file.**
 
 - Branch: `readable-rewrite`
 - Comparison baseline: `baseline-c2ade07` (points at `c2ade07`)
@@ -31,6 +31,16 @@ final commit once the rewrite is merged.
 - `5fd993b` — characterize the DKG happy path between three nodes
 - before it (stage setup, approved): `a9648fa` REWRITE_PROGRESS.md,
   `2cf07de` marker commit
+
+### Phase 1 — Cluster A: the offline tree (src/offline/*, src/dtss/mod.rs)
+
+Planned structural commits, one per gate:
+1. extract `OfflineLedger` from `local_chain.rs` into `ledger.rs` — this commit
+2. move `OfflineState` + `OfflineBlockData` out of `resync.rs` into `state.rs`
+3. restructure the settlement walk of `resync.rs` (straight-line history,
+   small recursive helper, depth limit explained)
+4. presentation of the TEE's protocol steps (`tee.rs`)
+5. doc/reading-order sweep of the tree (`dtss/mod.rs` stays as-is per §3.1)
 
 ## Phase checklist
 
