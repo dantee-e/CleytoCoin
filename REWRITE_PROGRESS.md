@@ -6,16 +6,21 @@ final commit once the rewrite is merged.
 
 ## Current step
 
-**Stage setup complete — waiting for approval before Phase 0.**
+**Phase 0, commit 1/4: DTSS happy-path characterization test.**
 
-- Branch: `readable-rewrite` (from `finish-implementation` tip, `7029c80`)
+- Branch: `readable-rewrite`
 - Comparison baseline: `baseline-c2ade07` (points at `c2ade07`)
-- Baseline `cargo test`: 60 passed, 1 ignored, 0 failed (verified before first commit)
+- Phase 0 = characterization tests for `src/node/dtss.rs` in
+  `tests/node/dtss_messages.rs`, no production changes, one scenario per commit:
+  1. DKG happy path (3 peers) — done
+  2. late-joining peer receiving replayed messages — next
+  3. deposit sign request
+  4. rejection cases
 
 ## Last approved commit
 
-- None yet. Stage-setup commits (below) awaiting review:
-  - `ab0b639` — marker commit "restructuring TransactionInput and Outputs (baseline: c2ade07)"
+- `a9648fa` — add REWRITE_PROGRESS.md session-continuity tracker
+  (stage setup: marker commit `2cf07de` + this file, both approved)
 
 ## Phase checklist
 
