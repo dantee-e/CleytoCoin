@@ -1,3 +1,9 @@
 /target
 .idea/
 token
+/wallets/receiver/private.pem
+/wallets/receiver/public.pem
+/wallets/sender/private.pem
+/wallets/sender/public.pem
+/wallets/test_wallet/private.pem
+/wallets/test_wallet/public.pem

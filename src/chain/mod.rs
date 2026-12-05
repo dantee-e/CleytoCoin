@@ -148,6 +148,7 @@ impl Chain {
                 })?;
             offline.apply_transaction(transaction, block.height());
             utxos.apply(transaction);
+            // I dont think this is really necessary but I dont mind it
             fees = fees.saturating_add(fee);
         }
         utxos.apply(coinbase);
@@ -270,17 +271,7 @@ impl Chain {
         &self,
         transaction: &Transaction,
     ) -> CleytoResult<u64> {
-        self.validate_transaction_with(transaction, &self.utxos)
-    }
-
-    /// Same as `validate_transaction`, against another UTXO set (e.g. the chain's set with the
-    /// earlier transactions of a block applied)
-    pub fn validate_transaction_with(
-        &self,
-        transaction: &Transaction,
-        utxos: &UtxoSet,
-    ) -> CleytoResult<u64> {
-        self.validate_transaction_in(transaction, utxos, &self.offline)
+        self.validate_transaction_in(transaction, &self.utxos, &self.offline)
     }
 
     /// Same as `validate_transaction`, against other UTXO and offline states. Besides the

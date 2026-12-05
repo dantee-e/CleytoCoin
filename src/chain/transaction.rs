@@ -23,6 +23,8 @@ pub struct Transaction {
     pub outputs: Vec<TransactionOutput>,
     /// Only set on coinbase transactions. Makes two coinbases paying the same amount to the
     /// same key have different txids (otherwise the second would overwrite the first's outputs)
+    // Wouldnt this problem be solved by the DateTime? Isn't it considered in the hashing?
+    // I see that it isnt, but why? Wouldnt it be beneficial?
     pub coinbase_height: Option<u64>,
     /// Deposit to an offline wallet (tx.deposit in the proposal): the first output pays the
     /// wallet's ovk and is frozen on the network until the wallet resynchronizes
@@ -51,6 +53,7 @@ impl Transaction {
         push_field(&mut bytes, b"CLEYTOCOIN_TX_V1");
         bytes.push(self.version);
 
+        // explain this
         match self.coinbase_height {
             Some(height) => {
                 bytes.push(1);

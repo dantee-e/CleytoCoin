@@ -23,6 +23,7 @@ pub fn mining_loop(
     // the same time (forks)
     let mut jitter = Duration::ZERO;
 
+    // WHat does this mean?
     while !stop.load(Ordering::Relaxed) {
         let since_last = last_block.elapsed();
         let wait = min_block_interval + jitter;
@@ -44,6 +45,7 @@ pub fn mining_loop(
         };
 
         let should_stop = || {
+            // What does this mean? (stop.load(ordering::relaxed), the rest I can understand)
             stop.load(Ordering::Relaxed)
                 || state.lock().unwrap().chain().get_last_hash() != tip
         };

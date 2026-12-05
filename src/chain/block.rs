@@ -294,6 +294,8 @@ impl Block {
     ) -> Option<Self> {
         const CHECK_EVERY: u64 = 4096;
 
+        // Shouldnt it be checked if the block is a candidate?
+
         let offline_hash = self.offline_hash();
         self.hash = self.calculate_hash_with(&offline_hash);
         while !self.meets_difficulty(difficulty) {
