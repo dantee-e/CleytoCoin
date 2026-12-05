@@ -503,7 +503,7 @@ The test-suite is the best executable documentation of the above; it encodes the
 | `tests/chain/block_validation.rs` | every rejection branch of §6.1 exercised |
 | `tests/node/messages.rs`, `handle_requests.rs` | P2P message plane semantics (mock streams) |
 | `tests/node_network/*` | **live networks**: discovery, block/tx propagation, chain-conflict resolution, and `offline.rs` running the DTSS between real node processes |
-| `tests/node/dtss_messages.rs` | characterization of the DTSS plane (§7.4) through real loopback servers: three eligible nodes run the DKG, end up with the same CVR, and hold a share of the CAR once it is mined — the safety net for the readability rewrite of `src/node/dtss.rs` |
+| `tests/node/dtss_messages.rs` | characterization of the DTSS plane (§7.4) through real loopback servers: three eligible nodes run the DKG, end up with the same CVR, and hold a share of the CAR once it is mined; a node that was a block behind and missed the DKG messages completes it through the replays after it syncs — the safety net for the readability rewrite of `src/node/dtss.rs` |
 | `tests/chain/test_coin_selection.rs`, `test_ordered_vec.rs` | wallet-side algorithms |
 
 All 62 tests pass at review time (1 pre-existing ignored).

@@ -23,6 +23,11 @@ use cleyto_coin::chain::utils::car_threshold;
 use cleyto_coin::chain::utxo::{PublicKey, TransactionOutput};
 use cleyto_coin::chain::wallet::{Wallet, WalletPK};
 use cleyto_coin::chain::Chain;
+use cleyto_coin::dtss::{
+    testing::run_dkg_with, verifying_key_bytes, DkgSession,
+};
+use cleyto_coin::node::dtss::{DtssPayload, SignedDtssMessage};
+use cleyto_coin::node::identity::NodeIdentity;
 use cleyto_coin::node::{Message, NodeState, RunOptions};
 use cleyto_coin::offline::authorization::NetworkKeyRecord;
 use cleyto_coin::offline::resync::OfflineBlockData;
@@ -116,24 +121,18 @@ fn connect_all(nodes: &[TestNode]) {
     }
 }
 
-/// Mines the next block of `chain` with the reward for `miner`, adds it to
-/// `chain` and hands it to `node`, which relays it to the others
-fn mine_and_post(
-    chain: &mut Chain,
-    node: &TestNode,
-    miner: &PublicKey,
-) -> Block {
+/// Mines the next empty block of `chain` with the reward for `miner` and
+/// adds it to `chain`
+fn mine_block(chain: &mut Chain, miner: &PublicKey) -> Block {
     let block = mine_next(chain, &[], miner);
     chain.try_add_block(block.clone()).unwrap();
-    deliver(node, &Message::Block(block.clone()));
     block
 }
 
-/// Mines the next block of `chain` with `offline` data in it, adds it to
-/// `chain` and hands it to `node`, which relays it to the others
-fn mine_offline_and_post(
+/// Mines the next block of `chain` with `offline` data in it and adds it to
+/// `chain`
+fn mine_offline_block(
     chain: &mut Chain,
-    node: &TestNode,
     miner: &PublicKey,
     offline: OfflineBlockData,
 ) -> Block {
@@ -141,6 +140,30 @@ fn mine_offline_and_post(
     candidate.set_offline_data(offline);
     let block = candidate.mine_block(chain.difficulty);
     chain.try_add_block(block.clone()).unwrap();
+    block
+}
+
+/// Mines the next block of `chain` and hands it to `node`, which relays it to
+/// the others
+fn mine_and_post(
+    chain: &mut Chain,
+    node: &TestNode,
+    miner: &PublicKey,
+) -> Block {
+    let block = mine_block(chain, miner);
+    deliver(node, &Message::Block(block.clone()));
+    block
+}
+
+/// Mines the next block of `chain` with `offline` data in it and hands it to
+/// `node`, which relays it to the others
+fn mine_offline_and_post(
+    chain: &mut Chain,
+    node: &TestNode,
+    miner: &PublicKey,
+    offline: OfflineBlockData,
+) -> Block {
+    let block = mine_offline_block(chain, miner, offline);
     deliver(node, &Message::Block(block.clone()));
     block
 }
@@ -163,8 +186,7 @@ fn chain_where_everyone_mined(miners: &[PublicKey], user: &Wallet) -> Chain {
         TEST_DIFFICULTY,
     );
     for miner in miners {
-        let block = mine_next(&chain, &[], miner);
-        chain.try_add_block(block).unwrap();
+        mine_block(&mut chain, miner);
     }
     chain
 }
@@ -239,5 +261,141 @@ fn three_eligible_nodes_run_the_dkg_and_hold_the_same_cvr() {
                 .iter()
                 .all(|node| node.state.lock().unwrap().holds_car_share())
         },
+    );
+}
+
+/// The chain of the late-joiner test: A, B and C each mined a block and
+/// published the CVR of the first epoch between them, then D mined a block too,
+/// which makes all four eligible for the next epoch. Returns the full chain and
+/// the same chain without D's block, which is what the late node starts with.
+fn chain_with_a_published_cvr_and_a_late_miner(
+    miners: &[PublicKey],
+    user: &Wallet,
+) -> (Chain, Chain) {
+    let mut chain = chain_where_everyone_mined(&miners[..3], user);
+
+    let mut cvr_participants = miners[..3].to_vec();
+    cvr_participants.sort();
+    let threshold = car_threshold(cvr_participants.len());
+    let shares = run_dkg_with(&cvr_participants, threshold, 0);
+    mine_offline_block(
+        &mut chain,
+        &miners[0],
+        OfflineBlockData {
+            network_keys: vec![NetworkKeyRecord {
+                epoch: 0,
+                verifying_key: verifying_key_bytes(&shares[0].2),
+                participants: cvr_participants,
+                threshold,
+            }],
+            ..OfflineBlockData::default()
+        },
+    );
+
+    let chain_of_the_late_node = chain.clone();
+    mine_block(&mut chain, &miners[3]);
+    (chain, chain_of_the_late_node)
+}
+
+#[test]
+#[serial(node_port)]
+fn a_node_that_missed_the_dkg_messages_completes_it_with_the_replayed_ones() {
+    let keys: Vec<(Wallet, WalletPK)> = (0..4).map(|_| Wallet::new()).collect();
+    let node_keys: Vec<PublicKey> = keys
+        .iter()
+        .map(|(wallet, _)| wallet.to_public_key())
+        .collect();
+    let user = Wallet::new();
+    let (mut chain, chain_of_the_late_node) =
+        chain_with_a_published_cvr_and_a_late_miner(&node_keys, &user.0);
+
+    let nodes = vec![
+        start_node("dtss_late_a", 9713, chain.clone(), &keys[0].1),
+        start_node("dtss_late_b", 9714, chain.clone(), &keys[1].1),
+        start_node("dtss_late_c", 9715, chain.clone(), &keys[2].1),
+        // One block behind: on its own chain D hasn't mined anything, so it
+        // refuses the DKG invitations of the second epoch
+        start_node("dtss_late_d", 9716, chain_of_the_late_node, &keys[3].1),
+    ];
+    connect_all(&nodes);
+
+    // The DKG of the second epoch starts between all four, invited by B (the
+    // same message a node sends when it starts its own part)
+    let mut participants = node_keys.clone();
+    participants.sort();
+    let threshold = car_threshold(participants.len());
+    let (_, package) =
+        DkgSession::start(1, &node_keys[1], &participants, threshold).unwrap();
+    // B's key again, loaded from the PEM, since a WalletPK can't be cloned
+    let key_of_b =
+        openssl::pkey::PKey::private_key_from_pem(&keys[1].1.to_pem()).unwrap();
+    let invitation = SignedDtssMessage::new(
+        &NodeIdentity::from_key(key_of_b.into()),
+        DtssPayload::DkgRound1 {
+            epoch: 1,
+            participants: participants.clone(),
+            threshold,
+            package,
+        },
+    );
+    deliver(&nodes[0], &Message::Dtss(invitation));
+
+    // A, B and C start their parts, but the late node refuses every message
+    // and the DKG can't finish without it
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        nodes
+            .iter()
+            .all(|node| pending_network_keys(node).is_empty()),
+        "the DKG finished without the late node"
+    );
+
+    // A new block reaches the late node, which syncs the chain. The messages
+    // replayed after this chain update may still arrive while it syncs, and
+    // be refused again
+    mine_and_post(&mut chain, &nodes[0], &node_keys[0]);
+    wait_for(
+        "the late node to sync the chain",
+        Duration::from_secs(30),
+        || {
+            nodes[3].state.lock().unwrap().chain().blocks.len()
+                == chain.blocks.len()
+        },
+    );
+
+    // One more block: the nodes replay the messages of the unfinished DKG
+    // after every chain update, and the late node accepts them now that it is
+    // caught up, joins the DKG, and the DKG completes with all four
+    mine_and_post(&mut chain, &nodes[0], &node_keys[1]);
+
+    wait_for(
+        "the DKG to finish with the late node",
+        Duration::from_secs(60),
+        || {
+            nodes
+                .iter()
+                .all(|node| pending_network_keys(node).len() == 1)
+        },
+    );
+
+    let records: Vec<NetworkKeyRecord> = nodes
+        .iter()
+        .map(|node| {
+            let records = pending_network_keys(node);
+            assert_eq!(
+                records.len(),
+                1,
+                "a node is waiting to mine {records:?}"
+            );
+            records[0].clone()
+        })
+        .collect();
+    let record = &records[0];
+    assert_eq!(record.epoch, 1);
+    assert_eq!(record.participants, participants);
+    assert_eq!(record.threshold, car_threshold(participants.len()));
+    assert!(
+        records.iter().all(|other| other == record),
+        "the nodes hold different CVRs"
     );
 }

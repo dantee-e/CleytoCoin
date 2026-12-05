@@ -6,21 +6,22 @@ final commit once the rewrite is merged.
 
 ## Current step
 
-**Phase 0, commit 1/4: DTSS happy-path characterization test.**
+**Phase 0, commit 2/4: late-joiner replay characterization test.**
 
 - Branch: `readable-rewrite`
 - Comparison baseline: `baseline-c2ade07` (points at `c2ade07`)
 - Phase 0 = characterization tests for `src/node/dtss.rs` in
   `tests/node/dtss_messages.rs`, no production changes, one scenario per commit:
-  1. DKG happy path (3 peers) — done
-  2. late-joining peer receiving replayed messages — next
-  3. deposit sign request
+  1. DKG happy path (3 peers) — done (5fd993b)
+  2. late-joining peer receiving replayed messages — done
+  3. deposit sign request — next
   4. rejection cases
 
 ## Last approved commit
 
-- `a9648fa` — add REWRITE_PROGRESS.md session-continuity tracker
-  (stage setup: marker commit `2cf07de` + this file, both approved)
+- `5fd993b` — characterize the DKG happy path between three nodes
+- before it (stage setup, approved): `a9648fa` REWRITE_PROGRESS.md,
+  `2cf07de` marker commit
 
 ## Phase checklist
 
@@ -34,7 +35,11 @@ final commit once the rewrite is merged.
 
 ## Open decision points
 
-- None. (Wire-format changes, test modifications, deletions — none
+- None. Known flakiness seen once (not reproduced in 8+ runs since):
+  `configs.rs`'s `servers_running.json` registry has no file locking,
+  so concurrent node starts/kills can corrupt it and panic a test.
+  Pre-existing infrastructure issue (also exposed by the
+  `node_network` tests), not touched by the rewrite. (Wire-format changes, test modifications, deletions — none
   proposed so far; each will be surfaced at its review gate.)
 
 ## Verification commands (run identically every session)
