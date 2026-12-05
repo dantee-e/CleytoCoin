@@ -398,19 +398,19 @@ The subtle points, all enforced by code:
 When a wallet wants its coins back on-chain (`offline::resync.rs`):
 
 1. The TEE appends a final `ResyncRequested` block and the wallet builds a `ResyncRecord { attestation, local_chain }`, submitted as a `Resync` P2P message → pending data → mined.
-2. **Validation at block time** (`OfflineState::settle_resync`), sequential and strict:
+2. **Validation at block time** (`OfflineState::settle_resync` → `check_resync_record`), sequential and strict:
    - attestation genuine (vendor signature + current `software_hash`),
    - `LocalChain::verify`: indices 1..n, hash-linkage, **every block's signature by the attested ovk**,
    - chain ends with `ResyncRequested`,
-   - replay protection: `resynced_theta[ovk] < θ` strictly — the same or an older local chain is rejected (so resyncs are idempotent and monotone even across forks),
-   - then recursive settlement `settle_chain`.
-3. **Settlement semantics** (`settle_chain`/`settle_transaction`):
+   - replay protection: `resynced_theta[ovk] < θ` strictly — the same or an older local chain is rejected (so resyncs are idempotent and monotone even across forks).
+   The record itself invalid → the whole block is rejected; from here on the walk only *settles or disputes*.
+3. **Settlement** (`settle_history`): a straight-line walk over one wallet's history, whose outcome is a `Settlement { disputed, pending_inputs }`:
    - deposits must carry the on-chain authorization (identical bytes) else `disputed = true`;
-   - an answered payment (`SentResult` with a receiver-signed `M_sucesso`) settles the transaction: inputs unfrozen from `frozen`, `UtxoSet` transformed, fresh outputs re-frozen under their new owner (possibly the same wallet, enabling chains of offline payments); each txid settles **once globally** (`settled` set) so the sender's and receiver's copies converge;
-   - `Received{accepted:true}` entries from the resynchronizing wallet settle *at the same time as* the corresponding outgoing payments of the counterparty — the receiving side of an offline payment can be settled entirely from the receiver's record, recursively importing the **sender's** chain (cross-wallet recursion capped at depth 32 as a DoS guard) since coins may have been received offline from third parties;
-   - payments without an answer keep their inputs frozen (`pending_inputs`).
-   - Any inconsistency — inputs not frozen, signature failure (`transaction.verify` fails), double spend between branches, tampered sub-chain — does **not** abort: it marks the wallet `disputed`.
-4. **Outcome:** a clean wallet has all its frozen coins released to the UTXO set (minus the inputs of still-pending payments) and can `withdraw` them online (a normal transaction the TEE signs). A disputed wallet's coins **stay frozen** — disputed is sticky, only resolvable by out-of-band procedures. The `cloned_tee_double_spend_is_caught_on_resync` test exercises exactly the central punishment property: two conflicting settlements can't both happen; the later resync marks the receiver disputed and its coins remain frozen, so *stealing is impossible, only losing*.
+   - a `Sent` payment parks its transaction until its `SentResult` arrives: an answered payment (receiver-signed `M_sucesso`) settles via `settle_transaction` — inputs unfrozen from `frozen`, `UtxoSet` transformed, fresh outputs re-frozen under their new owner (possibly the same wallet, enabling chains of offline payments); each txid settles **once globally** (`settled` set) so the sender's and receiver's copies converge;
+   - `Received{accepted:true}` entries go through `settle_received_payment`: the receiving side of an offline payment can be settled entirely from the receiver's record, importing the **sender's** attached history first (cross-wallet recursion capped at `MAX_SETTLEMENT_DEPTH` 32 as a DoS guard) since coins may have been received offline from third parties; only the tampering verdict of the sender's walk carries over — the sender's unanswered payments are handled by its own resynchronization;
+   - payments without an answer keep their inputs frozen (`settlement.pending_inputs`).
+   Any inconsistency — inputs not frozen, signature failure (`transaction.verify` fails), double spend between branches, tampered sub-chain — does **not** abort: it marks the wallet `disputed`.
+4. **Outcome** (`conclude_resync`): θ is recorded; a clean wallet has all its frozen coins released to the UTXO set (minus the inputs of still-pending payments) and can `withdraw` them online (a normal transaction the TEE signs). A disputed wallet's coins **stay frozen** — disputed is sticky, only resolvable by out-of-band procedures. The `cloned_tee_double_spend_is_caught_on_resync` test exercises exactly the central punishment property: two conflicting settlements can't both happen; the later resync marks the receiver disputed and its coins remain frozen, so *stealing is impossible, only losing*.
 
 ---
 

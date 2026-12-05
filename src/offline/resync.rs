@@ -16,19 +16,31 @@ use serde::{Deserialize, Serialize};
 
 use super::attestation::TeeAttestation;
 use super::local_chain::{LocalChain, LocalEntry};
+use super::protocol::PaymentOffer;
 use super::state::OfflineState;
 use super::Txid;
 use crate::chain::transaction::Transaction;
 use crate::chain::utxo::{OutPoint, PublicKey, UtxoSet};
 
-/// How many levels of payments received offline are followed when settling (a payment whose
-/// coins came from another offline payment, and so on)
+/// Ceiling of the histories nested inside a resynchronization: a payment this wallet received
+/// carries the sender's history, whose own received payments carry other histories, and so on.
+/// A genuine wallet nests a handful of levels at most; without a ceiling a malicious wallet
+/// could make every node walk a chain of histories without end.
 const MAX_SETTLEMENT_DEPTH: usize = 32;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ResyncRecord {
     pub attestation: TeeAttestation,
     pub chain: LocalChain,
+}
+
+/// What settling one wallet's history found
+#[derive(Default)]
+struct Settlement {
+    /// Evidence of tampering found anywhere in the walk
+    disputed: bool,
+    /// Inputs of payments that left without an answer, they stay frozen
+    pending_inputs: BTreeSet<OutPoint>,
 }
 
 impl OfflineState {
@@ -40,6 +52,19 @@ impl OfflineState {
         record: &ResyncRecord,
         utxos: &mut UtxoSet,
     ) -> Result<(), String> {
+        let theta = self.check_resync_record(record)?;
+        let mut settlement = Settlement::default();
+        self.settle_history(&record.chain, utxos, &mut settlement, 0)?;
+        self.conclude_resync(&record.attestation.ovk, theta, &settlement);
+        Ok(())
+    }
+
+    /// The record must be a genuine TEE's local chain, ending with the resynchronization
+    /// request, and newer than the last one of the same wallet. Returns its counter θ.
+    fn check_resync_record(
+        &self,
+        record: &ResyncRecord,
+    ) -> Result<u64, String> {
         if !record.attestation.verify() {
             return Err(
                 "Resynchronization from a wallet that is not a genuine TEE"
@@ -65,40 +90,20 @@ impl OfflineState {
         {
             return Err("Resynchronization already processed".into());
         }
-
-        let mut disputed = false;
-        let mut pending_inputs = BTreeSet::new();
-        self.settle_chain(
-            &record.chain,
-            utxos,
-            &mut disputed,
-            &mut pending_inputs,
-            0,
-        )?;
-
-        self.resynced_theta.insert(ovk.clone(), theta);
-        if disputed || self.disputed.contains(ovk) {
-            self.disputed.insert(ovk.clone());
-        } else {
-            self.frozen.retain(|outpoint, owner| {
-                owner != ovk || pending_inputs.contains(outpoint)
-            });
-        }
-        Ok(())
+        Ok(theta)
     }
 
-    fn settle_chain(
+    /// Walks one wallet's history, settling its deposits and payments in order. Payments sent
+    /// wait for the answer of the receiver before their coins are actually spent; payments
+    /// received are settled together with the sender's history that justifies their coins.
+    /// Anything inconsistent marks the wallet as disputed, nothing is left behind.
+    fn settle_history(
         &mut self,
         chain: &LocalChain,
         utxos: &mut UtxoSet,
-        disputed: &mut bool,
-        pending_inputs: &mut BTreeSet<OutPoint>,
+        settlement: &mut Settlement,
         depth: usize,
     ) -> Result<(), String> {
-        if depth > MAX_SETTLEMENT_DEPTH {
-            return Err("Offline payments nested too deep".into());
-        }
-
         let mut sent: BTreeMap<Txid, (Transaction, PublicKey)> =
             BTreeMap::new();
         for block in &chain.blocks {
@@ -110,7 +115,7 @@ impl OfflineState {
                     if self.authorizations.get(&deposit.txid())
                         != Some(authorization)
                     {
-                        *disputed = true;
+                        settlement.disputed = true;
                     }
                 }
                 LocalEntry::Sent {
@@ -126,12 +131,12 @@ impl OfflineState {
                 LocalEntry::SentResult { txid, response } => {
                     if let Some((transaction, receiver)) = sent.remove(txid) {
                         if !response.verify(&receiver) {
-                            *disputed = true;
+                            settlement.disputed = true;
                         } else if response.is_success() {
                             self.settle_transaction(
                                 &transaction,
                                 utxos,
-                                disputed,
+                                settlement,
                             );
                         }
                     }
@@ -141,45 +146,65 @@ impl OfflineState {
                     accepted: true,
                     ..
                 } => {
-                    let sender = &offer.sender.ovk;
-                    if !offer.sender.verify()
-                        || offer.sender_chain.verify(sender).is_err()
-                    {
-                        *disputed = true;
-                        continue;
-                    }
-                    // The sender's history first: the coins it paid with may come from
-                    // payments not settled yet
-                    self.settle_chain(
-                        &offer.sender_chain,
-                        utxos,
-                        disputed,
-                        &mut BTreeSet::new(),
-                        depth + 1,
+                    self.settle_received_payment(
+                        offer, utxos, settlement, depth,
                     )?;
-                    self.settle_transaction(
-                        &offer.transaction,
-                        utxos,
-                        disputed,
-                    );
                 }
                 LocalEntry::Received { .. } | LocalEntry::ResyncRequested => {}
             }
         }
 
-        // Payments without an answer keep their inputs frozen
+        // Payments that left without an answer keep their inputs frozen
         for (transaction, _) in sent.values() {
-            pending_inputs
+            settlement
+                .pending_inputs
                 .extend(transaction.inputs.iter().map(|input| input.prev));
         }
         Ok(())
     }
 
+    /// Settles a payment the wallet received: the coins it was paid with may come from offline
+    /// payments nobody settled yet, so the offer carries the sender's whole history, which is
+    /// settled first — recursively, because the sender may have received its coins offline too.
+    /// The depth limit keeps a malicious wallet from nesting histories without end.
+    fn settle_received_payment(
+        &mut self,
+        offer: &PaymentOffer,
+        utxos: &mut UtxoSet,
+        settlement: &mut Settlement,
+        depth: usize,
+    ) -> Result<(), String> {
+        if depth >= MAX_SETTLEMENT_DEPTH {
+            return Err("Offline payments nested too deep".into());
+        }
+        let sender = &offer.sender.ovk;
+        if !offer.sender.verify() || offer.sender_chain.verify(sender).is_err()
+        {
+            settlement.disputed = true;
+            return Ok(());
+        }
+        let mut sender_settlement = Settlement::default();
+        self.settle_history(
+            &offer.sender_chain,
+            utxos,
+            &mut sender_settlement,
+            depth + 1,
+        )?;
+        // Only the tampering verdict carries over: the sender's payments without an answer
+        // are handled by the sender's own resynchronization
+        settlement.disputed |= sender_settlement.disputed;
+        self.settle_transaction(&offer.transaction, utxos, settlement);
+        Ok(())
+    }
+
+    /// Spends the inputs of an offline payment on the chain and freezes its fresh outputs,
+    /// once per transaction: the sender's and the receiver's copies converge on the same
+    /// settlement. A payment that doesn't check out marks the wallet as disputed.
     fn settle_transaction(
         &mut self,
         transaction: &Transaction,
         utxos: &mut UtxoSet,
-        disputed: &mut bool,
+        settlement: &mut Settlement,
     ) {
         let txid = transaction.txid();
         if self.settled.contains(&txid) {
@@ -195,7 +220,7 @@ impl OfflineState {
             || transaction.verify(utxos).is_err()
         {
             // e.g. a coin spent twice: one of the payments can't be settled
-            *disputed = true;
+            settlement.disputed = true;
             return;
         }
 
@@ -207,5 +232,24 @@ impl OfflineState {
             self.frozen.insert(utxo.outpoint, utxo.output.owner);
         }
         self.settled.insert(txid);
+    }
+
+    /// Concludes the resynchronization: θ is recorded, a disputed wallet (or one that already
+    /// was) keeps its coins frozen, a clean wallet gets them back — except the inputs of
+    /// payments still waiting for an answer.
+    fn conclude_resync(
+        &mut self,
+        ovk: &PublicKey,
+        theta: u64,
+        settlement: &Settlement,
+    ) {
+        self.resynced_theta.insert(ovk.clone(), theta);
+        if settlement.disputed || self.disputed.contains(ovk) {
+            self.disputed.insert(ovk.clone());
+        } else {
+            self.frozen.retain(|outpoint, owner| {
+                owner != ovk || settlement.pending_inputs.contains(outpoint)
+            });
+        }
     }
 }

@@ -6,13 +6,15 @@ final commit once the rewrite is merged.
 
 ## Current step
 
-**Phase 1, commit 2: move the chain-side offline state out of resync.rs into state.rs.**
+**Phase 1, commit 3: restructure the settlement walk of `resync.rs`.**
 
-`OfflineState` (frozen coins, deposits, CVRs, settled/disputed/resynced_theta) and
-`OfflineBlockData` were the whole chain-side state, living in a file named after
-the resync procedure. They now live in `state.rs`; `resync.rs` keeps only the
-`ResyncRecord` and the settlement walk (`settle_resync`/`settle_chain`/
-`settle_transaction`). Pure move: no logic changed.
+`settle_resync` is now three named phases — `check_resync_record` (the record
+itself), `settle_history` (a straight-line walk of one wallet's history,
+outcome in a `Settlement { disputed, pending_inputs }`), `conclude_resync`
+(θ recorded, disputed stays frozen, clean is released). The cross-wallet
+recursion is its own small helper, `settle_received_payment`, holding the
+depth check with the DoS rationale in the comment. Behavior unchanged: the
+depth boundary (error when entering the 33rd nested history) is preserved.
 
 - Branch: `readable-rewrite`
 - Comparison baseline: `baseline-c2ade07` (points at `c2ade07`)
@@ -31,15 +33,16 @@ the resync procedure. They now live in `state.rs`; `resync.rs` keeps only the
 
 ## Last approved commit
 
+- `ec0bb05` — move the chain-side offline state out of resync.rs into state.rs (Phase 1, commit 2)
 - `4e65ec8` — extract the offline ledger into its own file (Phase 1, commit 1)
 
 ### Phase 1 — Cluster A: the offline tree (src/offline/*, src/dtss/mod.rs)
 
 Planned structural commits, one per gate:
 1. extract `OfflineLedger` from `local_chain.rs` into `ledger.rs` — done (4e65ec8)
-2. move `OfflineState` + `OfflineBlockData` out of `resync.rs` into `state.rs` — this commit
+2. move `OfflineState` + `OfflineBlockData` out of `resync.rs` into `state.rs` — done (ec0bb05)
 3. restructure the settlement walk of `resync.rs` (straight-line history,
-   small recursive helper, depth limit explained)
+   small recursive helper, depth limit explained) — this commit
 4. simplify the TEE's protocol steps (`tee.rs`): split `check_offer` into one
    named check per rule, remove the double-apply of `import_deposit`, extract
    coin selection from `create_payment`
