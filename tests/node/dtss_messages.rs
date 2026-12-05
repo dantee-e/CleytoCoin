@@ -13,6 +13,7 @@
 //! drives the chain — it mines every block itself, with the difficulty of
 //! `TEST_DIFFICULTY` — and watches the states of the nodes.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 use cleyto_coin::chain::block::Block;
 use cleyto_coin::chain::testing::{mine_next, TEST_DIFFICULTY};
 use cleyto_coin::chain::utils::car_threshold;
-use cleyto_coin::chain::utxo::{PublicKey, TransactionOutput};
+use cleyto_coin::chain::utxo::{OutPoint, PublicKey, TransactionOutput, UTXO};
 use cleyto_coin::chain::wallet::{Wallet, WalletPK};
 use cleyto_coin::chain::Chain;
 use cleyto_coin::dtss::{
@@ -36,6 +37,8 @@ use cleyto_coin::offline::resync::OfflineBlockData;
 use cleyto_coin::offline::wallet::OfflineWallet;
 use cleyto_coin::{kill_node, run_server_thread_with_options};
 use serial_test::serial;
+
+use crate::mock_stream::request_with_response;
 
 /// Polls `condition` until it is true, panicking with `what` after `timeout`
 fn wait_for(what: &str, timeout: Duration, condition: impl Fn() -> bool) {
@@ -585,4 +588,239 @@ fn the_network_authorizes_a_confirmed_deposit_with_a_threshold_signature() {
         400,
         "a sign request for an already authorized deposit was accepted"
     );
+}
+
+// --- What the nodes refuse ----------------------------------------------
+
+/// A node with no peers, running with a chain where its own key and the keys
+/// of `identities` each mined a block, so all of them are eligible. The node
+/// holds no part of the CAR (it never ran a DKG); `identities` can sign DTSS
+/// messages as the other participants
+fn isolated_node_state() -> (Arc<Mutex<NodeState>>, Vec<NodeIdentity>) {
+    let identities: Vec<NodeIdentity> = (0..3)
+        .map(|_| NodeIdentity::from_key(Wallet::new().1))
+        .collect();
+    let mut miners: Vec<PublicKey> = identities
+        .iter()
+        .map(|identity| identity.public_key())
+        .collect();
+    let node_identity = NodeIdentity::from_key(Wallet::new().1);
+    miners.push(node_identity.public_key());
+    let chain = chain_where_everyone_mined(&miners, &Wallet::new().0);
+
+    let mut state = NodeState::new(true, chain, Vec::new(), HashSet::new());
+    state.set_identity(node_identity);
+    (Arc::new(Mutex::new(state)), identities)
+}
+
+/// POSTs the message to the state's /messages endpoint as if it had arrived
+/// over the network, returning the status the node answers with
+fn post_to_state(message: &Message, state: &Arc<Mutex<NodeState>>) -> u16 {
+    let body = serde_json::to_string(message).unwrap();
+    request_with_response("POST", "/messages", Some(&body), state.clone())
+        .status()
+}
+
+/// An invitation to the DKG of `epoch` between `participants`, signed by
+/// `from`. A refused invitation is checked before its package is ever read,
+/// so the refusal tests can pass an empty one
+fn dkg_invitation(
+    from: &NodeIdentity,
+    epoch: u64,
+    participants: Vec<PublicKey>,
+    threshold: u16,
+    package: Vec<u8>,
+) -> SignedDtssMessage {
+    SignedDtssMessage::new(
+        from,
+        DtssPayload::DkgRound1 {
+            epoch,
+            participants,
+            threshold,
+            package,
+        },
+    )
+}
+
+/// The sorted participants of an invitation everyone is eligible for: the
+/// signing identities and the node itself
+fn eligible_participants(
+    state: &Arc<Mutex<NodeState>>,
+    identities: &[NodeIdentity],
+) -> Vec<PublicKey> {
+    let mut participants: Vec<PublicKey> = identities
+        .iter()
+        .map(|identity| identity.public_key())
+        .collect();
+    participants.push(state.lock().unwrap().identity().public_key());
+    participants.sort();
+    participants
+}
+
+#[test]
+fn a_valid_dkg_invitation_is_accepted() {
+    let (state, identities) = isolated_node_state();
+    let participants = eligible_participants(&state, &identities);
+    let (_, package) = DkgSession::start(
+        0,
+        &identities[0].public_key(),
+        &participants,
+        car_threshold(participants.len()),
+    )
+    .unwrap();
+    let invitation = dkg_invitation(
+        &identities[0],
+        0,
+        participants.clone(),
+        car_threshold(participants.len()),
+        package,
+    );
+    assert_eq!(post_to_state(&Message::Dtss(invitation), &state), 200);
+}
+
+#[test]
+fn a_dtss_message_with_an_invalid_signature_is_refused() {
+    let (state, identities) = isolated_node_state();
+    let participants = eligible_participants(&state, &identities);
+    let mut invitation = dkg_invitation(
+        &identities[0],
+        0,
+        participants.clone(),
+        car_threshold(participants.len()),
+        Vec::new(),
+    );
+    // The signature was made for another message
+    invitation.signature[0] ^= 1;
+    assert_eq!(post_to_state(&Message::Dtss(invitation), &state), 400);
+}
+
+#[test]
+fn a_dkg_invitation_of_a_wrong_epoch_is_refused() {
+    let (state, identities) = isolated_node_state();
+    let participants = eligible_participants(&state, &identities);
+    // The chain has no CVR, so the current epoch is 0
+    let invitation = dkg_invitation(
+        &identities[0],
+        1,
+        participants.clone(),
+        car_threshold(participants.len()),
+        Vec::new(),
+    );
+    assert_eq!(post_to_state(&Message::Dtss(invitation), &state), 400);
+}
+
+#[test]
+fn a_dkg_invitation_with_an_ineligible_participant_is_refused() {
+    let (state, identities) = isolated_node_state();
+    // A key that never mined a block of the chain
+    let stranger = NodeIdentity::from_key(Wallet::new().1);
+    let mut participants =
+        vec![identities[0].public_key(), stranger.public_key()];
+    participants.push(state.lock().unwrap().identity().public_key());
+    participants.sort();
+    let invitation = dkg_invitation(
+        &identities[0],
+        0,
+        participants.clone(),
+        car_threshold(participants.len()),
+        Vec::new(),
+    );
+    assert_eq!(post_to_state(&Message::Dtss(invitation), &state), 400);
+}
+
+#[test]
+fn a_dkg_invitation_that_leaves_out_the_receiver_is_refused() {
+    let (state, identities) = isolated_node_state();
+    // Only the three identities: the node itself is left out
+    let mut participants: Vec<PublicKey> = identities
+        .iter()
+        .map(|identity| identity.public_key())
+        .collect();
+    participants.sort();
+    let invitation = dkg_invitation(
+        &identities[0],
+        0,
+        participants.clone(),
+        car_threshold(participants.len()),
+        Vec::new(),
+    );
+    assert_eq!(post_to_state(&Message::Dtss(invitation), &state), 400);
+}
+
+#[test]
+fn a_dkg_invitation_from_an_outsider_is_refused() {
+    let (state, identities) = isolated_node_state();
+    let participants = eligible_participants(&state, &identities);
+    // The sender is nobody of the DKG
+    let outsider = NodeIdentity::from_key(Wallet::new().1);
+    let invitation = dkg_invitation(
+        &outsider,
+        0,
+        participants.clone(),
+        car_threshold(participants.len()),
+        Vec::new(),
+    );
+    assert_eq!(post_to_state(&Message::Dtss(invitation), &state), 400);
+}
+
+#[test]
+fn a_dkg_invitation_with_the_wrong_threshold_is_refused() {
+    let (state, identities) = isolated_node_state();
+    let participants = eligible_participants(&state, &identities);
+    let invitation =
+        dkg_invitation(&identities[0], 0, participants.clone(), 2, Vec::new());
+    assert_eq!(post_to_state(&Message::Dtss(invitation), &state), 400);
+}
+
+#[test]
+fn a_dkg_invitation_with_unsorted_participants_is_refused() {
+    let (state, identities) = isolated_node_state();
+    let mut participants = eligible_participants(&state, &identities);
+    participants.reverse();
+    let invitation = dkg_invitation(
+        &identities[0],
+        0,
+        participants.clone(),
+        car_threshold(participants.len()),
+        Vec::new(),
+    );
+    assert_eq!(post_to_state(&Message::Dtss(invitation), &state), 400);
+}
+
+#[test]
+fn a_round2_package_of_an_unknown_dkg_is_refused() {
+    let (state, identities) = isolated_node_state();
+    let participants = eligible_participants(&state, &identities);
+    let receiver = state.lock().unwrap().identity().public_key();
+    let message = SignedDtssMessage::new(
+        &identities[0],
+        DtssPayload::DkgRound2 {
+            epoch: 0,
+            participants: participants.clone(),
+            encrypted_package: receiver.encrypt(b"a package").unwrap(),
+        },
+    );
+    assert_eq!(post_to_state(&Message::Dtss(message), &state), 400);
+}
+
+#[test]
+fn a_sign_request_of_an_unknown_deposit_is_refused() {
+    let (state, identities) = isolated_node_state();
+    let txid = [7; 32];
+    let coin = UTXO::new(
+        OutPoint { txid, vout: 0 },
+        TransactionOutput::new(600, identities[0].public_key()),
+    );
+    let request = SignedDtssMessage::new(
+        &identities[0],
+        DtssPayload::SignCommit {
+            authorization: DepositAuthorization::unsigned(
+                txid,
+                identities[0].public_key(),
+                coin,
+                0,
+            ),
+        },
+    );
+    assert_eq!(post_to_state(&Message::Dtss(request), &state), 400);
 }

@@ -502,10 +502,10 @@ The test-suite is the best executable documentation of the above; it encodes the
 | `tests/chain/block_validation.rs` | every rejection branch of §6.1 exercised |
 | `tests/node/messages.rs`, `handle_requests.rs` | P2P message plane semantics (mock streams) |
 | `tests/node_network/*` | **live networks**: discovery, block/tx propagation, chain-conflict resolution, and `offline.rs` running the DTSS between real node processes |
-| `tests/node/dtss_messages.rs` | characterization of the DTSS plane (§7.4) through real loopback servers: three eligible nodes run the DKG, end up with the same CVR, and hold a share of the CAR once it is mined; a node that was a block behind and missed the DKG messages completes it through the replays after it syncs; a confirmed deposit is authorized by the coordinator's threshold signature (same σ_rede everywhere, coins stay frozen, a second sign request is refused once mined) — the safety net for the readability rewrite of `src/node/dtss.rs` |
+| `tests/node/dtss_messages.rs` | characterization of the DTSS plane (§7.4) through real loopback servers: three eligible nodes run the DKG, end up with the same CVR, and hold a share of the CAR once it is mined; a node that was a block behind and missed the DKG messages completes it through the replays after it syncs; a confirmed deposit is authorized by the coordinator's threshold signature (same σ_rede everywhere, coins stay frozen, a second sign request is refused once mined); every refusal of a DTSS message: bad signature, wrong epoch, ineligible/left-out participant, outsider sender, wrong threshold, unsorted list, unknown DKG round 2, sign request of an unknown deposit — the safety net for the readability rewrite of `src/node/dtss.rs` |
 | `tests/chain/test_coin_selection.rs`, `test_ordered_vec.rs` | wallet-side algorithms |
 
-All 63 tests pass at review time (1 pre-existing ignored).
+All 73 tests pass at review time (1 pre-existing ignored).
 
 ---
 
