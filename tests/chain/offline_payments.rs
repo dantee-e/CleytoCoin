@@ -17,7 +17,7 @@ use cleyto_coin::offline::authorization::{
 };
 use cleyto_coin::offline::local_chain::LocalEntry;
 use cleyto_coin::offline::protocol::PaymentResult;
-use cleyto_coin::offline::resync::OfflineBlockData;
+use cleyto_coin::offline::state::OfflineBlockData;
 use cleyto_coin::offline::wallet::OfflineWallet;
 use frost_ed25519::keys::{KeyPackage, PublicKeyPackage};
 

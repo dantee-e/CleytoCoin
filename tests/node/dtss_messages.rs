@@ -33,7 +33,7 @@ use cleyto_coin::node::{Message, NodeState, RunOptions};
 use cleyto_coin::offline::authorization::{
     DepositAuthorization, NetworkKeyRecord,
 };
-use cleyto_coin::offline::resync::OfflineBlockData;
+use cleyto_coin::offline::state::OfflineBlockData;
 use cleyto_coin::offline::wallet::OfflineWallet;
 use cleyto_coin::{kill_node, run_server_thread_with_options};
 use serial_test::serial;

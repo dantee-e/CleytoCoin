@@ -18,7 +18,7 @@ use crate::chain::{
     wallet::Wallet,
 };
 use crate::error_handling::{BlockError, CleytoResult, TransactionError};
-use crate::offline::resync::OfflineState;
+use crate::offline::state::OfflineState;
 use std::collections::{HashMap, HashSet};
 
 fn default_difficulty() -> u8 {

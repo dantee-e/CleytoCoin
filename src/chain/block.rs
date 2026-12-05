@@ -6,7 +6,7 @@ use super::utils::BLOCK_REWARD;
 use super::Chain;
 use crate::chain::transaction::Transaction;
 use crate::chain::utxo::{OutPoint, PublicKey, TransactionOutput};
-use crate::offline::resync::OfflineBlockData;
+use crate::offline::state::OfflineBlockData;
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

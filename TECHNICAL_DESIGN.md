@@ -91,7 +91,8 @@ src/
 │   ├── ledger.rs             The offline ledger: coins replayed from the local chain
 │   ├── protocol.rs           PaymentRequest/Offer/Response messages
 │   ├── authorization.rs      CVR (NetworkKeyRecord) and σ_rede(txd)
-│   ├── resync.rs             Network-side settlement + dispute engine
+│   ├── state.rs              What the chain remembers: OfflineState (frozen coins, deposits, CVRs) + the OfflineBlockData of a block
+│   ├── resync.rs             The resync record + the settlement/dispute walk over a local chain
 │   ├── attestation.rs        Vendor-signed TEE attestation
 │   ├── wallet.rs             OfflineWallet = TEE + ANC on disk
 │   └── serde_map.rs          BTreeMap ⇄ list-of-pairs serde helper

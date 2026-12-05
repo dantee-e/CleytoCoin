@@ -9,6 +9,7 @@
 //! - `tee`: the simulated TEE, holding the osk, the counter θ and the offline coins
 //! - `protocol`: the messages exchanged by two offline wallets
 //! - `resync`: how the network checks a local chain and settles its payments
+//! - `state`: what the chain remembers about offline payments (frozen coins, deposits, CVRs)
 //! - `wallet`: the offline wallet (TEE + ANC) with persistence
 
 pub mod attestation;
@@ -17,6 +18,7 @@ pub mod ledger;
 pub mod local_chain;
 pub mod protocol;
 pub mod resync;
+pub mod state;
 pub mod tee;
 pub mod wallet;
 

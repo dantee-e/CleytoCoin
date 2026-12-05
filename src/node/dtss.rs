@@ -23,7 +23,8 @@ use crate::node::resolve_requests::messages::send::{
 };
 use crate::node::{ConnectedNodeInfo, Message, NodeState};
 use crate::offline::authorization::{DepositAuthorization, NetworkKeyRecord};
-use crate::offline::resync::{OfflineBlockData, OfflineState, ResyncRecord};
+use crate::offline::resync::ResyncRecord;
+use crate::offline::state::{OfflineBlockData, OfflineState};
 use crate::offline::Txid;
 
 /// The coordinator of a deposit's authorization changes every this many blocks, so a

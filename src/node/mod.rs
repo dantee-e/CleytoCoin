@@ -80,7 +80,7 @@ pub struct NodeState {
 
     /// CVRs, deposit authorizations and resynchronizations waiting to be mined
     #[serde(skip)]
-    pub(crate) pending_offline: crate::offline::resync::OfflineBlockData,
+    pub(crate) pending_offline: crate::offline::state::OfflineBlockData,
 }
 impl NodeState {
     pub fn new(
@@ -168,7 +168,7 @@ impl NodeState {
     pub fn transactions_pool(&self) -> &Vec<Transaction> {
         &self.transactions_pool
     }
-    pub fn pending_offline(&self) -> &crate::offline::resync::OfflineBlockData {
+    pub fn pending_offline(&self) -> &crate::offline::state::OfflineBlockData {
         &self.pending_offline
     }
     /// Whether this node holds a share of the latest CAR
