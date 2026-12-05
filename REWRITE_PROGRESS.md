@@ -6,7 +6,7 @@ final commit once the rewrite is merged.
 
 ## Current step
 
-**Phase 0, commit 4/5: rejection cases (mock-based) characterization tests.**
+**Phase 0 complete (5/5). Next: Phase 1 — Cluster A (offline tree).**
 
 - Branch: `readable-rewrite`
 - Comparison baseline: `baseline-c2ade07` (points at `c2ade07`)
@@ -15,15 +15,17 @@ final commit once the rewrite is merged.
   1. DKG happy path (3 peers) — done (5fd993b)
   2. late-joining peer receiving replayed messages — done (51aef91)
   3. deposit sign request — done
-  4. rejection cases — mock-based refusals done; the sign-share
-     refusals (no prior commitments, wrong message in the signing
-     package) go in the next commit, which needs a deposit the
-     coordinator can't authorize
+  4. rejection cases — done: mock-based refusals (2154dcf) and the
+     sign-share refusals of the last commit (a holder of the CAR
+     refuses another message and a share request without
+     commitments; scenario: the third holder goes offline, so the
+     coordinators can never reach the threshold)
 - Interlude, approved: 9230bcd deleted the /submit-transaction
   endpoint (fully substituted by /messages)
 
 ## Last approved commit
 
+- `2154dcf` — characterize the DTSS messages the nodes refuse
 - `c9c2326` — characterize the network authorizing a deposit
 - `9230bcd` — delete the /submit-transaction endpoint
 - `5fd993b` — characterize the DKG happy path between three nodes
@@ -42,11 +44,13 @@ final commit once the rewrite is merged.
 
 ## Open decision points
 
-- None. Known flakiness seen once (not reproduced in 8+ runs since):
-  `configs.rs`'s `servers_running.json` registry has no file locking,
-  so concurrent node starts/kills can corrupt it and panic a test.
-  Pre-existing infrastructure issue (also exposed by the
-  `node_network` tests), not touched by the rewrite. (Wire-format changes, test modifications, deletions — none
+- None. Known flakiness (pre-existing infrastructure, seen once
+  each, not reproduced since; NOT touched by the rewrite):
+  - `configs.rs`'s `servers_running.json` registry has no file
+    locking, so concurrent node starts/kills can corrupt it and
+    panic a test.
+  - `tests/node/requests.rs` (main) binds port 9473 and hammers the
+    node with threads; it failed once in a full-suite run. (Wire-format changes, test modifications, deletions — none
   proposed so far; each will be surfaced at its review gate.)
 
 ## Verification commands (run identically every session)

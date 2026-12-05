@@ -13,7 +13,7 @@
 //! drives the chain — it mines every block itself, with the difficulty of
 //! `TEST_DIFFICULTY` — and watches the states of the nodes.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ use cleyto_coin::chain::utxo::{OutPoint, PublicKey, TransactionOutput, UTXO};
 use cleyto_coin::chain::wallet::{Wallet, WalletPK};
 use cleyto_coin::chain::Chain;
 use cleyto_coin::dtss::{
-    testing::run_dkg_with, verifying_key_bytes, DkgSession,
+    signing_package, testing::run_dkg_with, verifying_key_bytes, DkgSession,
 };
 use cleyto_coin::node::dtss::{DtssPayload, SignedDtssMessage};
 use cleyto_coin::node::identity::NodeIdentity;
@@ -473,7 +473,7 @@ fn the_network_authorizes_a_confirmed_deposit_with_a_threshold_signature() {
     let cvr = establish_the_car(&mut chain, &nodes, &node_keys);
 
     // The user deposits 600 to their offline wallet
-    let mut offline_wallet = OfflineWallet::new();
+    let offline_wallet = OfflineWallet::new();
     let coins = chain.utxos_owned_by(&user.0.to_public_key());
     let deposit = offline_wallet
         .deposit_transaction(&user.1, &coins, 600)
@@ -823,4 +823,118 @@ fn a_sign_request_of_an_unknown_deposit_is_refused() {
         },
     );
     assert_eq!(post_to_state(&Message::Dtss(request), &state), 400);
+}
+
+/// POSTs the message and returns the status with the body of the answer
+fn post_message_for_answer(
+    node: &TestNode,
+    message: &Message,
+) -> (reqwest::StatusCode, String) {
+    let response = reqwest::blocking::Client::new()
+        .post(format!("http://127.0.0.1:{}/messages", node.port))
+        .body(serde_json::to_string(message).unwrap())
+        .send()
+        .unwrap();
+    (response.status(), response.text().unwrap())
+}
+
+#[test]
+#[serial(node_port)]
+fn a_signer_refuses_share_requests_with_another_message_or_no_commitments() {
+    let keys: Vec<(Wallet, WalletPK)> = (0..3).map(|_| Wallet::new()).collect();
+    let node_keys: Vec<PublicKey> = keys
+        .iter()
+        .map(|(wallet, _)| wallet.to_public_key())
+        .collect();
+    let user = Wallet::new();
+    let mut chain = chain_where_everyone_mined(&node_keys, &user.0);
+
+    let nodes = vec![
+        start_node("dtss_sign_a", 9720, chain.clone(), &keys[0].1),
+        start_node("dtss_sign_b", 9721, chain.clone(), &keys[1].1),
+        start_node("dtss_sign_x", 9722, chain.clone(), &keys[2].1),
+    ];
+    connect_all(&nodes);
+    let cvr = establish_the_car(&mut chain, &nodes, &node_keys);
+
+    // The user deposits, and the third holder of the CAR goes offline before
+    // the confirmations: without it, no coordinator can gather the threshold
+    // of commitments, so the deposit stays unauthorized
+    let offline_wallet = OfflineWallet::new();
+    let coins = chain.utxos_owned_by(&user.0.to_public_key());
+    let deposit = offline_wallet
+        .deposit_transaction(&user.1, &coins, 600)
+        .unwrap();
+    let deposited_coin = deposit.deposited_utxo().unwrap();
+    let deposit_block =
+        mine_next(&chain, std::slice::from_ref(&deposit), &node_keys[2]);
+    chain.try_add_block(deposit_block.clone()).unwrap();
+    deliver(&nodes[0], &Message::Block(deposit_block));
+
+    kill_node(nodes[2].name.clone()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+
+    mine_and_post(&mut chain, &nodes[0], &node_keys[0]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        nodes[..2].iter().all(|node| {
+            pending_offline_data(node).authorizations.is_empty()
+        }),
+        "the deposit was authorized without the whole threshold"
+    );
+
+    // A holder of the CAR answers a sign request with its commitments...
+    let authorization = DepositAuthorization::unsigned(
+        deposit.txid(),
+        deposited_coin.output.owner.clone(),
+        deposited_coin.clone(),
+        cvr.epoch,
+    );
+    let requester = NodeIdentity::generate();
+    let request = SignedDtssMessage::new(
+        &requester,
+        DtssPayload::SignCommit {
+            authorization: authorization.clone(),
+        },
+    );
+    let (status, body) =
+        post_message_for_answer(&nodes[0], &Message::Dtss(request));
+    assert_eq!(status, 200);
+    let commitments: Vec<u8> = serde_json::from_str(&body).unwrap();
+    let signer = BTreeMap::from([(requester.public_key(), commitments)]);
+    let package = signing_package(&signer, &authorization.message()).unwrap();
+
+    // ...but it refuses to sign a message other than the one it agreed to...
+    let another_message = signing_package(&signer, b"another message").unwrap();
+    let request = SignedDtssMessage::new(
+        &requester,
+        DtssPayload::SignShare {
+            authorization: authorization.clone(),
+            signing_package: another_message,
+        },
+    );
+    assert_eq!(
+        post_message(&nodes[0], &Message::Dtss(request)),
+        400,
+        "a signer signed a message other than the authorization's"
+    );
+
+    // ...and it refuses a share request that had no commitments first
+    let request = SignedDtssMessage::new(
+        &NodeIdentity::generate(),
+        DtssPayload::SignShare {
+            authorization: authorization.clone(),
+            signing_package: package,
+        },
+    );
+    assert_eq!(
+        post_message(&nodes[0], &Message::Dtss(request)),
+        400,
+        "a signer answered a share request out of nowhere"
+    );
+
+    // Nothing of this authorized the deposit
+    assert!(nodes[..2]
+        .iter()
+        .all(|node| { pending_offline_data(node).authorizations.is_empty() }));
 }
