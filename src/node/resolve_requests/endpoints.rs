@@ -69,24 +69,6 @@ pub fn status(_: &GETData, state: Arc<Mutex<NodeState>>) -> HTTPResult {
     }))
 }
 
-/// Users submit their transactions, serialized to JSON, here
-pub fn submit_transaction(
-    data: &POSTData,
-    state: Arc<Mutex<NodeState>>,
-) -> HTTPResult {
-    let body = data
-        .body
-        .clone()
-        .ok_or(HTTPResponseError::InvalidBody(None))?;
-    let transaction: Transaction =
-        serde_json::from_str(&body).map_err(|e| {
-            HTTPResponseError::InvalidBody(Some(format!(
-                "Invalid transaction: {e}"
-            )))
-        })?;
-    process_new_transaction(transaction, None, state)
-}
-
 pub fn messages(data: &POSTData, state: Arc<Mutex<NodeState>>) -> HTTPResult {
     let body = data.body.clone().unwrap();
     let message: Message = serde_json::from_str(&body)
@@ -253,11 +235,6 @@ pub fn resolve_endpoint(
                 None,
             );
             add_endpoints("/messages", None, Some(messages));
-            add_endpoints(
-                "/submit-transaction",
-                None,
-                Some(submit_transaction),
-            );
         }
         endpoints
     }

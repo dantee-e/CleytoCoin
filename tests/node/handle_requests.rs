@@ -112,7 +112,7 @@ mod handle_connection_tests {
     }
 
     #[tokio::test]
-    async fn test_post_submit_transaction_success() {
+    async fn test_post_transaction_success() {
         let (state, tx) = funded_state_and_transaction();
         let message = Message::Transaction(tx);
         let body = serde_json::to_string(&message)
@@ -124,7 +124,7 @@ mod handle_connection_tests {
     }
 
     #[tokio::test]
-    async fn test_post_submit_transaction_unknown_utxo_returns_err() {
+    async fn test_post_transaction_unknown_utxo_returns_err() {
         // Valid transaction, but the node's chain doesn't have its coins
         let (_, tx) = funded_state_and_transaction();
         let body = serde_json::to_string(&Message::Transaction(tx)).unwrap();
@@ -231,7 +231,7 @@ mod handle_connection_tests {
     // --- Bad request bodies ------------------------------------------------
 
     #[tokio::test]
-    async fn test_post_submit_transaction_invalid_body_returns_err() {
+    async fn test_post_transaction_invalid_body_returns_err() {
         let bad_body = "not a valid transaction";
         let result =
             request("POST", "/messages", Some(bad_body), test_state()).await;
@@ -240,11 +240,11 @@ mod handle_connection_tests {
     }
 
     #[tokio::test]
-    async fn test_post_submit_transaction_tampered_signature_returns_err() {
+    async fn test_post_transaction_tampered_signature_returns_err() {
         // Valid structure but signature won't verify against a different
         // transaction_info — exercises the deeper business-logic validation
-        // path (not just JSON parsing), assuming submit_transaction checks
-        // signature validity before accepting into the pool.
+        // path (not just JSON parsing), assuming the transaction handler
+        // checks signature validity before accepting into the pool.
         let (state, mut tx) = funded_state_and_transaction();
         // Transaction::default is signed by its own random wallet, so its
         // signature is a valid signature from someone who isn't the owner

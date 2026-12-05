@@ -3,6 +3,7 @@ use cleyto_coin::chain::utxo::{
     OutPoint, TransactionInput, TransactionOutput, UTXO,
 };
 use cleyto_coin::chain::wallet::Wallet;
+use cleyto_coin::node::Message;
 use reqwest::Client;
 use std::error::Error;
 
@@ -49,13 +50,11 @@ async fn post_json() -> Result<(), Box<dyn Error>> {
         _ => panic!("error while signing transaction"),
     };
 
-    let transaction_json = transaction.serialize();
-
     // Send the POST request
     let response = client
-        .post("http://localhost:9473/submit-transaction")
+        .post("http://localhost:9473/messages")
         .header("Content-Type", "application/json")
-        .body(transaction_json)
+        .body(serde_json::to_string(&Message::Transaction(transaction))?)
         .send()
         .await?;
 

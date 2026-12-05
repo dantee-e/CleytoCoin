@@ -11,7 +11,7 @@ use cleyto_coin::{
     },
     discovery::run_discovery_server_thread,
     kill_node,
-    node::{NodeState, RunOptions},
+    node::{Message, NodeState, RunOptions},
     run_server_thread_with_options,
 };
 use serial_test::serial;
@@ -129,9 +129,10 @@ fn nodes_find_each_other_and_share_blocks_and_transactions() {
         &sender,
         vec![TransactionOutput::new(1000, &receiver)],
     );
-    let body = serde_json::to_string(&transaction).unwrap();
+    let body =
+        serde_json::to_string(&Message::Transaction(transaction)).unwrap();
     let status = reqwest::blocking::Client::new()
-        .post("http://127.0.0.1:9602/submit-transaction")
+        .post("http://127.0.0.1:9602/messages")
         .body(body)
         .send()
         .unwrap()

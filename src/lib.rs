@@ -103,35 +103,21 @@ pub async fn submit_resync(
     Ok(())
 }
 
+/// Submits a signed transaction to the node, to be mined
 pub async fn send_transaction_to(
     node_url: &str,
     transaction: transaction::Transaction,
 ) -> CleytoResult<()> {
-    let client = Client::new();
-
-    let transaction_json = transaction.serialize();
-
-    // Send the POST request
-    let response = client
-        .post(format!("{node_url}/submit-transaction"))
-        .header("Content-Type", "application/json")
-        .body(transaction_json)
-        .send()
-        .await
-        .map_err(|e| TransactionError::ConnectionError(e.to_string()))?;
-
-    // Check the response status
-    let status = response.status();
-    let response_body = response.text().await.unwrap_or_default();
-    match status {
-        StatusCode::OK => Ok(()),
-
-        _ => Err(CleytonError::TransactionError(
+    let (status, text) =
+        post_message(node_url, &Message::Transaction(transaction)).await?;
+    if status != StatusCode::OK {
+        return Err(CleytonError::TransactionError(
             TransactionError::ConnectionError(format!(
-                "Error: {status}\n{response_body}"
+                "Error: {status}\n{text}"
             )),
-        )),
+        ));
     }
+    Ok(())
 }
 
 pub fn read_key_string_or_file(

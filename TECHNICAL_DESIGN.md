@@ -80,7 +80,7 @@ src/
 │   ├── thread_pool.rs        Custom thread pool (for the TCP accept loop)
 │   ├── logger.rs / ui.rs     Logs and the ratatui terminal UI
 │   └── resolve_requests/     The HTTP layer:
-│       ├── endpoints.rs      /, /status, /submit-transaction, /messages
+│       ├── endpoints.rs      /, /status, /get-transaction-pool, /messages
 │       ├── methods.rs        Hand-rolled HTTPRequest/Response types
 │       └── messages/         The P2P Message enum: process/ (serve) send/ (emit)
 ├── discovery.rs              Discovery server (proof-of-life registry, TTL 10 s)
@@ -262,8 +262,7 @@ Endpoints:
 | `/` `index.html`, `/favicon.ico` | GET | human landing page |
 | `/status` | GET | JSON: status, block height, last hash, #peers, #eligible nodes, pool size |
 | `/get-transaction-pool` | GET | the mempool as JSON |
-| `/submit-transaction` | POST | user submits a signed transaction |
-| `/messages` | POST | **the P2P plane**: every inter-node message arrives here, deserialized into `Message` |
+| `/messages` | POST | **the only POST plane**: every inter-node message and every user submission (a transaction is `Message::Transaction`) arrives here, deserialized into `Message` |
 
 HTTP is parsed by hand (`parse_http_request`: status line, case-insensitive headers, content-length bodies) into a typed `HTTPRequest` whose `Method` is an enum carrying the parsed payload — the "invalid states unrepresentable" refactor of April 2025.
 
@@ -430,7 +429,7 @@ cargo run --bin node -- --mine --discovery … (× ≥3, same genesis config)
 
 ```
 user A: GET /get-utxos (via Message::GetUtxos) → coin selection (accum./B&B)
-        build tx → sign inputs → POST /submit-transaction
+        build tx → sign inputs → POST /messages (Message::Transaction)
         → process_new_transaction: validate against chain → pool → relay to peers
 every miner: candidate selects it (fee → coinbase) → mines → try_push_to_chain
         → notify_new_block to peers → each validates → chain grows

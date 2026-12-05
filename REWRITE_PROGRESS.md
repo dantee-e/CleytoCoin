@@ -6,7 +6,7 @@ final commit once the rewrite is merged.
 
 ## Current step
 
-**Phase 0, commit 2/4: late-joiner replay characterization test.**
+**Interlude (user request): delete the /submit-transaction endpoint.**
 
 - Branch: `readable-rewrite`
 - Comparison baseline: `baseline-c2ade07` (points at `c2ade07`)
@@ -14,7 +14,7 @@ final commit once the rewrite is merged.
   `tests/node/dtss_messages.rs`, no production changes, one scenario per commit:
   1. DKG happy path (3 peers) — done (5fd993b)
   2. late-joining peer receiving replayed messages — done
-  3. deposit sign request — next
+  3. deposit sign request — next (after the endpoint deletion)
   4. rejection cases
 
 ## Last approved commit
